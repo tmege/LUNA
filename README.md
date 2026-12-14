@@ -38,6 +38,8 @@ ln -s "$PWD/bin/pab7" ~/.local/bin/pab7
 | `/resume` | reprendre une ancienne conversation |
 | `/model`, `/think` | changer de modèle, activer la réflexion |
 | `/memory` | voir les notes |
+| `/undo` | annuler la dernière modification de fichier faite par PAB7 dans cette session ; à répéter pour remonter |
+| `/verify` | tests automatiques : `on`, `off`, ou la commande à utiliser pour ce dossier |
 | `/init` | créer un `PAB7.md`, des consignes propres au dossier |
 | `/exit` | quitter |
 | `@fichier` | joindre un fichier, une image ou un PDF ; on peut aussi glisser une image ou un PDF dans la fenêtre |
@@ -56,6 +58,14 @@ ln -s "$PWD/bin/pab7" ~/.local/bin/pab7
 | Exécuter une commande | oui ; toujours, si elle est repérée comme risquée |
 | Ajouter une note | non |
 
+## Vérification automatique
+
+Après une modification de code, PAB7 cherche les tests du projet (npm, pytest, unittest, cargo, go, make), demande l'accord pour les lancer, puis corrige en cas d'échec, 3 fois au maximum. Les fichiers Python, JSON et shell ont aussi un contrôle de syntaxe immédiat. Les tests tournent sans réseau, même local : ceux qui en ont besoin échoueront.
+
+## Comptabilité et calculs
+
+Ne te fie pas à un total sans le contrôler. Lors d'un essai sur 300 ventes, PAB7 a annoncé comme exact un total faux de 153,94 € : sa commande ignorait les centimes, écrits avec une virgule. Les fichiers Excel ne sont pas lus directement.
+
 ## Limites de la protection
 
 - Les secrets sont reconnus à leur **nom ou emplacement** (`.env`, `.ssh`, `*.pem`, « password »…). Un mot de passe dans un fichier au nom banal n'est pas détecté.
@@ -67,7 +77,7 @@ ln -s "$PWD/bin/pab7" ~/.local/bin/pab7
 
 | | |
 |---|---|
-| `main.py`, `agent.py`, `tools.py` | interface, dialogue avec le modèle, outils et protections |
+| `main.py`, `agent.py`, `tools.py`, `verify.py` | interface, dialogue avec le modèle, outils et protections, tests automatiques |
 | `prompt.md` | les consignes de l'assistant |
 | `config.json` | modèle et réglages |
 | `memory/`, `backups/` | notes, conversations et sauvegardes ; jamais versionnés |

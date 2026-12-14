@@ -14,7 +14,7 @@ import tools
 HOST, PORT = "127.0.0.1", 11434
 MAX_STEPS = 25
 SESSIONS = tools.BASE / "memory" / "sessions"
-CONFIG = {"model": "qwen3.8:27b", "context": 32768, "think": False, "keep_alive": "10m",
+CONFIG = {"model": "qwen3.8:27b", "context": 32768, "think": False, "keep_alive": "2h",
           "command_network": False}
 # Values recommended by Qwen, with and without thinking (see docs/modele.md).
 SAMPLING = {True: {"temperature": 1.0, "top_p": 0.95, "top_k": 20},
@@ -25,6 +25,7 @@ ABILITIES = """
 - Historique : chaque conversation est enregistrée ; l'utilisateur la reprend avec `pab7 --continue` ou `/resume`.
 - Lire des fichiers texte, des PDF (même scannés) et voir des images (captures, photos, schémas).
 - Chercher, créer et modifier des fichiers texte ; exécuter des commandes zsh, donc aussi du code (Python, tests…), après son accord.
+- Vérification : après une modification de code, les tests du projet sont lancés d'office (`/verify`) et tu reçois les erreurs. L'utilisateur peut annuler ta dernière modification avec `/undo`.
 - Réflexion approfondie (`/think`), mode plan (shift+tab), résumé de conversation (`/compact`), consignes par dossier (fichier PAB7.md, `/init`).
 Tu ne sais pas : aller sur internet, créer des images, agir sans qu'on te parle.
 Si on te demande tes capacités ou tes améliorations possibles, pars de cette liste.

@@ -64,7 +64,7 @@ Dans `config.json` :
 | `model` | `qwen3.8:27b` | modèle Ollama utilisé |
 | `context` | `32768` | plus grand : conversations plus longues, mais plus de mémoire |
 | `think` | `false` | `true` : le modèle raisonne avant de répondre, plus lentement |
-| `keep_alive` | `"10m"` | délai avant de libérer la mémoire ; `"0"` pour tout de suite |
+| `keep_alive` | `"2h"` | délai avant de libérer la mémoire ; `"0"` pour tout de suite |
 | `command_network` | `false` | `true` : les commandes acceptées ont accès au réseau |
 
 `/think` change ce réglage pour la session en cours.
@@ -98,6 +98,8 @@ En conversation, pab7 charge le modèle dès l'ouverture, pendant que tu écris.
 Choix entre répondre et utiliser un outil : 26 essais corrects sur 26, sur 9 types de demandes en français.
 
 ## Limites
+
+- **Calculs :** il peut annoncer un total faux comme exact (voir le README). Contrôle tous les montants.
 
 - Il peut se tromper ou inventer avec assurance : vérifie ce qui compte.
 - Il n'a pas accès à internet et ignore l'actualité récente.

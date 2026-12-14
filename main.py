@@ -1,5 +1,6 @@
 """pab7: terminal interface."""
 import argparse
+import contextlib
 import os
 import re
 import select
@@ -34,6 +35,7 @@ from rich.text import Text
 
 import agent as core
 import tools
+import verify
 from tools import clean
 
 ACCENT = "#d97757"
@@ -54,6 +56,8 @@ COMMANDS = {
     "/model": "Switch model",
     "/resume": "Resume a past conversation from this folder",
     "/think": "Turn thinking on or off (slower, better on hard problems)",
+    "/undo": "Undo pab7's last file edit",
+    "/verify": "Automatic tests after code edits: on, off, or a command to use here",
     "/exit": "Quit",
 }
 MODES = ["default", "accept edits", "plan"]
@@ -219,7 +223,7 @@ class Progress:
             yield Text("")
         t = time.time() - self.start
         label = self.label or ("Thinking…" if self.ag.ready.is_set() else "Loading the model into memory…")
-        if not self.ag.ready.is_set() and self.label is None and t > 3:
+        if self.label is None and not self.ag.ready.is_set() and t > 3:
             label += " (can take up to a minute)"
         info = f" ({t:.0f}s" + (f" · ↓ {self.count} tokens" if self.count else "") + " · esc to interrupt)"
         yield Text.assemble((SPINNER[int(t * 8) % len(SPINNER)] + " " + label, ACCENT), (info, "dim"))
@@ -227,6 +231,8 @@ class Progress:
 
 class Keys:
     """While pab7 works: Esc interrupts, other keys are kept for the next message."""
+
+    late = b""  # typed while a command was running
 
     def __init__(self, on_escape):
         self.on_escape, self.typed, self.stop = on_escape, b"", threading.Event()
@@ -254,6 +260,16 @@ class Keys:
         self.stop.set()
         self.thread.join()
         termios.tcsetattr(self.fd, termios.TCSADRAIN, self.saved)
+
+
+@contextlib.contextmanager
+def running(stop):
+    """Animation while a command runs. Esc stops it."""
+    progress = Progress(None)
+    progress.label = "Running…"
+    with Keys(stop) as keys, Live(progress, console=console, refresh_per_second=10, transient=True):
+        yield
+    Keys.late += keys.typed
 
 
 def describe(name, args):
@@ -284,6 +300,8 @@ def summary(name, result, ok):
         more = [f"… +{len(out) - 8} lines"] if len(out) > 8 else []
         head = [] if lines[0] == "Exit code 0" else [lines[0]]
         return "\n     ".join(head + out[:8] + more)
+    if "SYNTAX ERROR" in result:
+        return "Saved, but with a syntax error: " + lines[1].split(": ", 1)[1]
     if name in ("Write", "Edit") and "Previous version" in result:
         return "Updated (previous version kept in backups)"
     return lines[0].replace(str(tools.HOME), "~")
@@ -331,6 +349,7 @@ class App:
         self.agent = core.Agent()
         self.typed = ""
         self.last_interrupt = 0.0
+        self.verify = True
 
     # ----- One turn -----
 
@@ -363,14 +382,15 @@ class App:
             finally:
                 progress.tail = ""
                 flush(text)
-                self.typed += keys.typed.decode("utf-8", "ignore")
+                self.typed += (Keys.late + keys.typed).decode("utf-8", "ignore")
+                Keys.late = b""
         return message
 
     def turn(self, request, images=()):
         ag = self.agent
         ag.cancelled = False
         ag.messages.append(core.message("user", request, images))
-        started = time.time()
+        started, edits, fixes = time.time(), len(tools.changes), 0
         try:
             for _ in range(core.MAX_STEPS):
                 if ag.trim():
@@ -380,7 +400,12 @@ class App:
                 if not msg.get("tool_calls"):
                     if not msg["content"].strip():
                         say("  ⎿  (empty answer, try rephrasing)")
-                    break
+                    report = self.check(tools.changes[edits:], fixes)
+                    if not report:
+                        break
+                    edits, fixes = len(tools.changes), fixes + 1
+                    ag.messages.append(core.message("user", report))
+                    continue
                 for c in msg["tool_calls"]:
                     name, args = c["function"]["name"], c["function"].get("arguments") or {}
                     console.print(Text.assemble(("⏺ ", "green"), (describe(name, args), "bold")))
@@ -402,6 +427,48 @@ class App:
             ag.close_turn()
             say(f"  ⎿  Model error: {e}", "red")
         self.save()
+
+    def check(self, edits, fixes):
+        """Runs the project's tests after code edits. Returns what the model must fix, or None."""
+        files = [p for p, _, _ in edits if p.suffix in verify.CODE and p.exists()]
+        found = next(filter(None, map(verify.find, reversed(files))), None) if self.verify else None
+        if not found:
+            return None
+        folder, command = found
+        console.print(Text.assemble(("⏺ ", "green"), ("Verify", "bold"), f"({command}) in {short(folder)}"))
+        try:
+            tools.allow_command(command, folder, f"Run the tests in {folder}", "Run them to check this edit?")
+        except tools.Rejected:
+            self.verify = False
+            say("  ⎿  Automatic tests are off for this session (/verify on to turn them back on)")
+            return None
+        try:
+            code, out = tools.sandboxed(command, folder, timeout=300)
+        except tools.Refusal as e:
+            say(f"  ⎿  {e}", "red")
+            return None
+        lines = clean(out).rstrip().splitlines()
+        if code == 0:
+            say("  ⎿  Tests passed" + (f": {lines[-1][:100]}" if lines else ""), "green")
+            self.agent.messages += [core.message("user", "[Vérification automatique] Les tests passent."),
+                                    core.message("assistant", "Bien.")]
+            return None
+        if code in (126, 127) or "No module named pytest" in out:
+            say("  ⎿  Could not run the tests: " + (lines[-1][:200] if lines else "command not found"), "red")
+            say("     Set the right command with /verify <command>")
+            return None
+        say("  ⎿  Tests failed\n     " + "\n     ".join(lines[-12:]), "red")
+        console.print()
+        if fixes >= verify.MAX_FIXES:
+            say(f"Still failing after {fixes} attempts: stopping here. /undo cancels the edits one by one.", "red")
+            self.agent.messages += [core.message("user", "[Vérification automatique] Échec :\n" + out[-3000:]),
+                                    core.message("assistant", "Les tests échouent encore, je m'arrête là.")]
+            return None
+        return (f"[Vérification automatique] `{command}` dans {folder} a échoué (code {code}).\n{out[-4000:]}\n\n"
+                "Corrige le code si l'échec vient de ta modification. Ne lance pas les tests toi-même : ils seront "
+                "relancés d'office après ta correction. Ne modifie pas un test juste pour le faire "
+                "passer. Si l'échec existait avant, ou vient du bac à sable (ni réseau, ni secrets), ne change rien "
+                "et explique-le en une phrase.")
 
     def save(self):
         try:
@@ -431,6 +498,7 @@ class App:
             self.agent = core.Agent()
             self.agent.ready.set()
             tools.seen.clear()
+            tools.changes.clear()
             tools.allowed_commands.clear()
             say("  ⎿  New conversation")
         elif name == "/context":
@@ -441,6 +509,27 @@ class App:
         elif name == "/memory":
             say(tools.read_notes() or "No saved notes yet.", "")
             say(f"File: {short(tools.NOTES)}")
+        elif name == "/undo":
+            try:
+                path, created = tools.undo()
+            except (tools.Refusal, OSError) as e:
+                return say(f"  ⎿  {e}", "red")
+            what = "removed (it was new)" if created else "restored to its previous version"
+            say(f"  ⎿  {short(path)} {what}")
+            ag.messages += [core.message("user", f"[J'ai annulé ta dernière modification de {path}. "
+                                                 f"{'Le fichier est supprimé' if created else 'Ancienne version rétablie'}.]"),
+                            core.message("assistant", "C'est noté.")]
+            self.save()
+        elif name == "/verify":
+            rest = line[len(name):].strip()
+            if rest in ("on", "off"):
+                self.verify = rest == "on"
+            elif rest:
+                verify.remember(os.getcwd(), rest)
+                self.verify = True
+            found = verify.find(Path.cwd() / "x")
+            say(f"  ⎿  Automatic tests: {'on' if self.verify else 'off'} · "
+                + (f"{found[1]} (in {short(found[0])})" if found else "no tests found here, set them with /verify <command>"))
         elif name == "/think":
             core.CONFIG["think"] = not core.CONFIG["think"]
             say(f"  ⎿  Thinking {'on' if core.CONFIG['think'] else 'off'}")
@@ -500,7 +589,7 @@ class App:
     def shell(self, command):
         """Command typed by the user: runs directly, and the output joins the conversation."""
         try:
-            code, out = tools.run([os.environ.get("SHELL", "/bin/zsh"), "-c", command])
+            code, out = tools.run([os.environ.get("SHELL", "/bin/zsh"), "-c", command], visible=True)
         except KeyboardInterrupt:
             return say("  ⎿  Interrupted", "red")
         except tools.Refusal as e:
@@ -560,7 +649,7 @@ class App:
         output = create_output()
         output.enable_cpr = False
         ps = PromptSession(completer=Complete(), complete_while_typing=wants_menu, output=output, key_bindings=kb, multiline=True,
-                             bottom_toolbar=toolbar, style=STYLE, reserve_space_for_menu=11, refresh_interval=0.5,
+                             bottom_toolbar=toolbar, style=STYLE, reserve_space_for_menu=13, refresh_interval=0.5,
                              prompt_continuation="  ")
         ps.app.renderer.__class__ = InlineRenderer
         return ps
@@ -702,6 +791,7 @@ def main():
     except KeyboardInterrupt:
         sys.exit(130)
     tools.ask = ask
+    tools.running = running
     tools.show_diff = lambda lines: console.print(diff_view(lines))
     app = App()
     app.banner()

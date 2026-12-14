@@ -10,6 +10,7 @@ from unittest import mock
 import agent
 import main
 import tools
+import verify
 
 
 class Tests(unittest.TestCase):
@@ -19,7 +20,7 @@ class Tests(unittest.TestCase):
         self.ask = mock.Mock(return_value="yes")
         for obj, name, val in ((tools, "BACKUPS", self.d / "backups"), (tools, "NOTES", self.d / "mem/notes.md"),
                                (agent, "SESSIONS", self.d / "sessions"), (tools, "ask", self.ask),
-                               (tools, "mode", "default"), (tools, "seen", {}), (tools, "allowed_commands", set())):
+                               (tools, "mode", "default"), (tools, "seen", {}), (tools, "changes", []), (tools, "allowed_commands", set())):
             m = mock.patch.object(obj, name, val)
             m.start()
             self.addCleanup(m.stop)
@@ -134,6 +135,67 @@ class Tests(unittest.TestCase):
             self.assertFalse(tools.call("Read", {"path": image})[1])
             with mock.patch("http.client.HTTPConnection"):
                 self.assertNotIn("images", a.request(a.messages)[1]["messages"][1])
+
+    def test_undo(self):
+        f = self.d / "a.py"
+        tools.Write(f, "a = 1\n")
+        tools.Edit(f, "1", "2")
+        self.assertIn("SYNTAX ERROR", tools.Edit(f, "2", "("))
+        tools.undo()
+        self.assertEqual(f.read_text(), "a = 2\n")
+        tools.undo()
+        self.assertEqual(f.read_text(), "a = 1\n")
+        f.write_text("mine")
+        with self.assertRaises(tools.Refusal):
+            tools.undo()
+        self.assertEqual(f.read_text(), "mine")
+        g = self.d / "g.txt"
+        tools.Write(g, "x")
+        self.assertEqual(tools.undo(), (g, True))
+        self.assertFalse(g.exists())
+        self.assertIn("x", [p.read_text() for p in (self.d / "backups").rglob("g.txt")])
+
+    def test_verify(self):
+        with mock.patch.object(verify, "SAVED", self.d / "verify.json"):
+            p = self.d / "proj"
+            (p / "src").mkdir(parents=True), (p / ".git").mkdir()
+            self.assertIsNone(verify.find(p / "src/a.py"))
+            (p / "test_a.py").write_text("import unittest\n")
+            self.assertEqual(verify.find(p / "src/a.py"), (p, "python3 -m unittest"))
+            (p / "package.json").write_text('{"scripts": {"test": "vitest"}}')
+            self.assertEqual(verify.find(p / "src/a.py"), (p, "CI=1 npm test"))
+            verify.remember(p, "exit 1")
+            app = main.App()
+            f = p / "src/a.py"
+            f.write_text("a")
+            edits = [(f, None, 0)]
+            with main.console.capture():
+                self.assertIn("a échoué", app.check(edits, 0))
+                self.assertIsNone(app.check(edits, verify.MAX_FIXES))
+                verify.remember(p, "pwd")
+                self.assertIsNone(app.check(edits, 0))
+                self.assertTrue(app.verify)
+                self.ask.return_value = "no"
+                verify.remember(p, "echo other")
+                self.assertIsNone(app.check(edits, 0))
+                self.assertFalse(app.verify)
+
+    def test_fix_loop(self):
+        """A failing check goes back to the model, which fixes the code."""
+        f = self.d / "a.py"
+        f.write_text("bad")
+        call = lambda name, **a: {"role": "assistant", "content": "", "tool_calls": [
+            {"function": {"name": name, "arguments": {"path": str(f), **a}}}]}
+        done = {"role": "assistant", "content": "done"}
+        app = main.App()
+        answers = iter([call("Read"), call("Edit", old_text="bad", new_text="worse"), done,
+                        call("Edit", old_text="worse", new_text="good"), done])
+        with mock.patch.object(app, "generate", lambda m: next(answers)), main.console.capture(), \
+                mock.patch.object(verify, "find", lambda p: (self.d, "grep good a.py")):
+            app.turn("fix it")
+        self.assertEqual(f.read_text(), "good")
+        self.assertIn("passent", app.agent.messages[-2]["content"])
+        self.assertIsNone(next(answers, None))
 
     def test_piped_input(self):
         a, b = socket.socketpair()

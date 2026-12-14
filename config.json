@@ -2,6 +2,6 @@
   "model": "qwen3.8:27b",
   "context": 32768,
   "think": false,
-  "keep_alive": "10m",
+  "keep_alive": "2h",
   "command_network": false
 }

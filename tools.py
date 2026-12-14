@@ -1,7 +1,10 @@
 """Tools pab7 can use, and the rules that protect files and secrets."""
+import ast
 import base64
+import contextlib
 import datetime
 import difflib
+import json
 import os
 import re
 import shutil
@@ -10,6 +13,7 @@ import subprocess
 import tempfile
 import time
 import unicodedata
+import warnings
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
@@ -28,6 +32,7 @@ command_network = False
 vision = True  # whether the current model can see images
 mode = "default"  # default | accept edits | plan
 allowed_commands = set()  # exact commands approved for the session
+changes = []  # edits of the session, for /undo: (path, backup or None if created, date after writing)
 seen = {}  # path -> modification time when it was read
 
 
@@ -47,6 +52,11 @@ class Media(str):
 def ask(kind, title, body, question, always=None, risky=False):
     """Replaced by the interface. Returns 'yes', 'always' or 'no'. Without a terminal: no."""
     return "no"
+
+
+def running(stop):
+    """Replaced by the interface: shows that a command is running; stop() interrupts it."""
+    return contextlib.nullcontext()
 
 
 def confirm(*args, **kwargs):
@@ -280,6 +290,53 @@ def make_diff(old, new):
     return list(difflib.unified_diff((old or "").splitlines(), new.splitlines(), lineterm=""))[2:]
 
 
+def backup(p):
+    dest = BACKUPS / datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f") / p.relative_to(HOME)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(p, dest)
+    return dest
+
+
+def undo():
+    """Cancels the last edit of the session. The cancelled version is kept in backups too."""
+    if not changes:
+        raise Refusal("Nothing to undo in this session.")
+    p, previous, stamp = changes[-1]
+    if not p.exists() or p.stat().st_mtime_ns != stamp:
+        raise Refusal(f"{p} was changed or removed since pab7's edit: not touching it."
+                      + (f" Previous version: {previous}" if previous else ""))
+    backup(p)
+    if previous is None:
+        p.unlink()
+    else:
+        shutil.copyfile(previous, p)
+    changes.pop()
+    seen.pop(p, None)
+    # An earlier edit of the same file can now be undone in turn.
+    for i in range(len(changes) - 1, -1, -1):
+        if changes[i][0] == p and p.exists():
+            changes[i] = (p, changes[i][1], p.stat().st_mtime_ns)
+            break
+    return p, previous is None
+
+
+def syntax_error(p, text):
+    """Immediate check, without running anything."""
+    try:
+        if p.suffix == ".py":
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                ast.parse(text)
+        elif p.suffix == ".json" and not p.name.startswith(("tsconfig", "jsconfig")) and ".vscode" not in p.parts:
+            json.loads(text)
+        elif p.suffix in (".sh", ".bash"):
+            code, out = run(["/bin/bash", "-n", str(p)], timeout=10)
+            return out.strip()[:500] if code else None
+    except (SyntaxError, ValueError) as e:
+        return str(e)
+    return None
+
+
 def apply(p, old, new):
     """Shows the diff, asks, backs up the previous version, then writes."""
     global mode
@@ -295,13 +352,11 @@ def apply(p, old, new):
             mode = "accept edits"
     else:
         show_diff(make_diff(old, new))
-    note = ""
+    note, dest = "", None
     if old is not None:
         if not p.exists() or p.stat().st_mtime_ns != stamp:
             raise Refusal("The file changed in the meantime: read it again.")
-        dest = BACKUPS / datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f") / p.relative_to(HOME)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(p, dest)
+        dest = backup(p)
         note = f" Previous version saved to {dest}"
     elif p.exists():
         raise Refusal("The file was created in the meantime: read it first.")
@@ -309,6 +364,9 @@ def apply(p, old, new):
     with open(p, "w", encoding="utf-8", newline="") as f:
         f.write(new)
     seen[p] = p.stat().st_mtime_ns
+    changes.append((p, dest, seen[p]))
+    if error := syntax_error(p, new):
+        note += f"\nSYNTAX ERROR in this file, fix it: {error}"
     return f"Wrote {p}.{note}"
 
 
@@ -350,13 +408,22 @@ RISKY = re.compile(
     r"\bfind\b.*-exec|\|\s*(ba|z)?sh\b|(?<![0-9&>])>(?![>&])")
 
 
-def run(argv, env=None, timeout=120):
+def run(argv, env=None, timeout=120, cwd=None, visible=False):
+    stopped = []
+
+    def stop():
+        stopped.append(True)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, env=env, start_new_session=True)
+                            stderr=subprocess.STDOUT, env=env, start_new_session=True, cwd=cwd)
     try:
-        out, _ = proc.communicate(timeout=timeout)
+        with running(stop) if visible else contextlib.nullcontext():
+            out, _ = proc.communicate(timeout=timeout)
+        if stopped:
+            raise KeyboardInterrupt
     except (subprocess.TimeoutExpired, KeyboardInterrupt) as e:
-        os.killpg(proc.pid, signal.SIGKILL)
+        stop()
         proc.communicate()
         if isinstance(e, KeyboardInterrupt):
             raise
@@ -369,16 +436,25 @@ def Bash(command):
         raise Refusal("Plan mode is on: do not run commands, present a plan instead.")
     if command != clean(command):
         raise Refusal("The command contains control characters: refused.")
+    allow_command(command, os.getcwd(), "Bash command", "Do you want to run this command?")
+    code, out = sandboxed(command)
+    return f"Exit code {code}\n{out}"
+
+
+def allow_command(command, folder, title, question):
     risky = bool(RISKY.search(command))
-    key = (os.getcwd(), command)
+    key = (str(folder), command)
     if risky or key not in allowed_commands:
-        if confirm("command", "Bash command", command, "Do you want to run this command?", risky=risky,
+        if confirm("command", title, command, question, risky=risky,
                    always=None if risky else "Yes, and don't ask again for this exact command") == "always":
             allowed_commands.add(key)
+
+
+def sandboxed(command, folder=None, timeout=120):
     env = {k: v for k, v in os.environ.items()
            if not re.search(r"KEY|TOKEN|SECRET|PASS|CREDENTIAL|AUTH", k, re.I)}
-    code, out = run(["/usr/bin/sandbox-exec", "-p", sandbox_profile(), "/bin/zsh", "-f", "-c", command], env)
-    return f"Exit code {code}\n{out}"
+    return run(["/usr/bin/sandbox-exec", "-p", sandbox_profile(), "/bin/zsh", "-f", "-c", command],
+               env, timeout, folder, visible=True)
 
 
 # ---------- Notes ----------
