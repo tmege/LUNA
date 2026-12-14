@@ -4,6 +4,6 @@
   "think": false,
   "keep_alive": "2h",
   "command_network": false,
-  "wake_word": "pabby",
-  "voice": "fr_FR-tom-medium"
+  "wake_word": "luna",
+  "voices": {"en": "en_US-ljspeech-medium", "fr": "fr_FR-siwis-medium"}
 }

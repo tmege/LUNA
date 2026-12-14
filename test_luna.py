@@ -18,7 +18,7 @@ import verify
 import voice
 
 
-# pab7 can run these tests itself, inside its own sandbox, which cannot contain another one.
+# Luna can run these tests itself, inside its own sandbox, which cannot contain another one.
 NESTED = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
                         capture_output=True).returncode != 0
 sandbox = unittest.skipIf(NESTED, "already inside a sandbox")
@@ -26,7 +26,7 @@ sandbox = unittest.skipIf(NESTED, "already inside a sandbox")
 
 class Tests(unittest.TestCase):
     def setUp(self):
-        self.d = Path(tempfile.mkdtemp(prefix="pab7-test-", dir=tools.BASE)).resolve()
+        self.d = Path(tempfile.mkdtemp(prefix="luna-test-", dir=tools.BASE)).resolve()
         self.addCleanup(shutil.rmtree, self.d)
         self.ask = mock.Mock(return_value="yes")
         for obj, name, val in ((tools, "BACKUPS", self.d / "backups"), (tools, "NOTES", self.d / "mem/notes.md"),
@@ -186,7 +186,7 @@ class Tests(unittest.TestCase):
             f.write_text("a")
             edits = [(f, None, 0)]
             with main.console.capture():
-                self.assertIn("a échoué", app.check(edits, 0))
+                self.assertIn("failed", app.check(edits, 0))
                 self.assertIsNone(app.check(edits, verify.MAX_FIXES))
                 verify.remember(p, "pwd")
                 self.assertIsNone(app.check(edits, 0))
@@ -211,7 +211,7 @@ class Tests(unittest.TestCase):
                 mock.patch.object(verify, "find", lambda p: (self.d, "grep good a.py")):
             app.turn("fix it")
         self.assertEqual(f.read_text(), "good")
-        self.assertIn("passent", app.agent.messages[-2]["content"])
+        self.assertIn("tests pass", app.agent.messages[-2]["content"])
         self.assertIsNone(next(answers, None))
 
     def test_numbers(self):
@@ -243,6 +243,8 @@ class Tests(unittest.TestCase):
         self.assertIn("unless the query excludes", r)
         self.assertIn("ARE COUNTED in this result", tools.Data([f], "SELECT sum(montant_ht) FROM data"))
         self.assertIn("\n0.30", tools.Data(sql="SELECT 0.1 + 0.2"))
+        self.assertTrue(tools.Data(sql="SELECT round(35603.9512::DOUBLE, 2)").rstrip().endswith("35603.95"))
+        self.assertIn("0.333333 (unrounded)", tools.Data(sql="SELECT 1::DOUBLE / 3"))
         for bad in ("DROP TABLE data", "SELECT 1; SELECT 2", "COPY data TO '/tmp/x'", "SELECT * FROM read_text('/etc/hosts')",
                     f"SELECT * FROM '{f}'", "SET lock_configuration=false"):
             with self.assertRaises(tools.Refusal, msg=bad):
@@ -314,7 +316,7 @@ class Tests(unittest.TestCase):
                      ("Bash", {"command": "cat ../other/a.txt"}), ("Bash", {"command": "ls ~"})):
             with self.assertRaises(tools.Rejected, msg=call):
                 tools.call(*call)
-        # The sandbox holds even when the path is hidden from pab7.
+        # The sandbox holds even when the path is hidden from Luna.
         self.ask.return_value = "yes"
         hidden = "d=oth; cat ../${d}er/a.txt; echo x > ../${d}er/new.txt; rm ../${d}er/a.txt; echo ok > in.txt; cat in.txt"
         out = tools.Bash(hidden)
@@ -354,30 +356,40 @@ class Tests(unittest.TestCase):
         self.assertEqual(f.read_text(), "x")
 
     def test_voice_words(self):
-        for text, rest in (("Pabby, quelle heure est-il ?", "Quelle heure est-il ?"), ("Baby.", ""), ("Fabi, stop.", "Stop."),
-                           ("Et Paby, lis le fichier", "Lis le fichier"), ("Epabi lis ça", "Lis ça"), ("Паби, стоп", "Стоп"),
-                           ("Papy, viens manger.", None), ("Le bébé a dormi", None), ("Il est où Pabby ?", None),
+        for text, rest in (("Luna, quelle heure est-il ?", "Quelle heure est-il ?"), ("Lunar.", ""), ("Louna, stop.", "Stop."),
+                           ("Et Luna, lis le fichier", "Lis le fichier"), ("Diluna lis ça", "Lis ça"), ("Луна, стоп", "Стоп"),
+                           ("La lune est belle.", None), ("Lundi, on mange", None), ("Il est où Luna ?", None),
                            ("Pas besoin, merci", None), ("", None)):
-            self.assertEqual(voice.after_wake(text, "Pabby"), rest, text)
+            self.assertEqual(voice.after_wake(text, "Luna"), rest, text)
         self.assertEqual(voice.after_wake("Hey Jarvis, allume", "jarvis"), "Allume")
         self.assertTrue(voice.is_order("Стоп.", voice.STOP) and voice.is_order("Arrête !", voice.STOP))
         self.assertFalse(voice.is_order("Arrête la musique", voice.STOP))
-        self.assertEqual(voice.to_speech("**Total** : 12 500,50 € 😺\n| a | b |\n- PAB7"), "Total : 12500 euros 50 Pabby")
+        self.assertTrue(voice.is_order("Be quiet.", voice.STOP) and voice.is_order("Good night, Luna!", voice.LEAVE))
+        self.assertIn("on the screen", voice.to_speech("```\nx\n```", "de"))
+        self.assertEqual(voice.to_speech("**Total** : 12 500,50 € 😺\n| a | b |\n- Luna", "fr"), "Total : 12500 euros 50 Louna")
         self.assertEqual(voice.sentences("Bonjour. Il est 12.5 h"), ("Bonjour. ", "Il est 12.5 h"))
+
+    def test_voice_language(self):
+        for text, lang in (("Quelle heure est-il ?", "fr"), ("What time is it?", "en"), ("Il est 13 h 31.", "fr"),
+                           ("It's half past one.", "en"), ("Wie spät ist es?", "de"), ("¿Qué hora es?", "es"),
+                           ("Raconte-moi une histoire sur la mer.", "fr"), ("Tell me a story about the sea.", "en"),
+                           ("L'addition s'élève à 12 euros.", "fr"), ("Rome.", "fr"), ("180.", "fr")):
+            self.assertEqual(voice.language(text, "fr"), lang, text)
+        self.assertEqual(voice.language("Rome.", "en"), "en")
 
     def test_voice_conversation(self):
         mouth = mock.Mock(talking=False, ended=0.0, spoken="")
-        talk = voice.Conversation(mock.Mock(), mouth, "pabby")
+        talk = voice.Conversation(mock.Mock(), mouth, "luna")
         said = lambda text, t=100.0: talk.request(voice.Heard(text, t, t + 1))
         self.assertIsNone(said("Quelle heure est-il ?"))
-        self.assertEqual(said("Pabby, bonjour"), "Bonjour")
+        self.assertEqual(said("Luna, bonjour"), "Bonjour")
         talk.open_until = 105.0
         self.assertEqual(said("Et demain ?"), "Et demain ?")  # follow-up without the wake word
         self.assertIsNone(said("Et demain ?", 106.0))
-        mouth.talking, mouth.spoken = True, "Je suis Pabby, ton assistant."
-        self.assertIsNone(said("Pabby, ton assistant"))  # its own voice
+        mouth.talking, mouth.spoken = True, "Je suis Luna, ton assistant."
+        self.assertIsNone(said("Luna, ton assistant"))  # its own voice
         self.assertIsNone(said("Et demain ?"))  # the television, while it talks
-        self.assertEqual(said("Pabby, stop"), "Stop")
+        self.assertEqual(said("Luna, stop"), "Stop")
 
     def test_invented_figures(self):
         """Figures stated without a calculation are redone, and not spoken before that."""

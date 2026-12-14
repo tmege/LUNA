@@ -17,10 +17,22 @@ VOICES = Path(__file__).resolve().parent / "voices"
 EARS = "nemo-parakeet-tdt-0.6b-v3"  # runs on the processor: the GPU is busy with the language model
 RATE = 16000
 FRAME = 512  # 32 ms, imposed by the speech detector
-# What the recognizer writes when someone says "Pabby", which is not a real word ("Papy" must stay out).
-VARIANTS = {"pabby": "pabby paby pabi pabie pabbi pabbie baby babi babie babby babbie fabi faby fabby fabie "
-                     "pabri pabli pabis pabbys abby abbie".split()}
-CALLS = {"hey", "he", "eh", "et", "ey", "ok", "okay", "dis", "dit", "di", "bonjour", "salut", "bon", "allo", "ah", "oh", "a"}
+# What the recognizer writes when someone says the wake word.
+VARIANTS = {"luna": "luna louna loona lunar lula lunna".split()}
+CALLS = {"hi", "hello", "yo", "hey", "he", "eh", "et", "ey", "ok", "okay", "dis", "dit", "di", "d", "bonjour", "salut", "bon", "allo", "ah", "oh", "a"}
+
+
+# What Luna says by itself, in the language of the conversation (English when it is missing here).
+PHRASES = {
+    "en": {"code": "The code is on the screen.", "link": "a link", "permission": "I need your permission on the screen.",
+           "unchecked": "Careful, one amount is not verified. Look at the screen."},
+    "fr": {"code": "Le code est à l'écran.", "link": "un lien", "permission": "J'ai besoin de ton accord à l'écran.",
+           "unchecked": "Attention, un montant n'est pas vérifié. Regarde l'écran."},
+}
+
+
+def phrase(key, lang):
+    return PHRASES.get(lang, PHRASES["en"])[key]
 
 
 class VoiceError(Exception):
@@ -29,7 +41,7 @@ class VoiceError(Exception):
 
 # ---------- Words ----------
 
-CYRILLIC = str.maketrans("пабисто", "pabisto")  # the recognizer sometimes switches alphabet on short words
+CYRILLIC = str.maketrans("пабистолун", "pabistolun")  # the recognizer sometimes switches alphabet on short words
 
 
 def plain(text):
@@ -51,7 +63,7 @@ def after_wake(text, wake):
     words = list(re.finditer(r"[^\W_]+(?:['’-][^\W_]+)*", text))
     for i, m in enumerate(words[:3]):
         word = "".join(plain(m[0]))
-        glued = [word[len(c):] for c in ("hey", "he", "ey", "e", "et", "dis", "dit") if word.startswith(c)]
+        glued = [word[len(c):] for c in ("hey", "he", "ey", "e", "et", "dis", "dit", "di") if word.startswith(c)]
         if is_wake(word, wake) or any(is_wake(g, wake) for g in glued):
             rest = text[m.end():].lstrip(" ,.!?;:…-")
             return rest[:1].upper() + rest[1:]
@@ -61,23 +73,51 @@ def after_wake(text, wake):
 
 
 def is_echo(heard, spoken):
-    """True when the microphone only picked up pab7's own voice."""
+    """True when the microphone only picked up Luna's own voice."""
     heard, spoken = plain(heard), set(plain(spoken))
     return bool(heard) and sum(w in spoken for w in heard) >= 0.7 * len(heard)
 
 
-def to_speech(text):
+# Frequent words that tell languages apart.
+COMMON = {lang: set(words.split()) for lang, words in {
+    "en": "the is are was were i you it he she they we my your his her this that what when where who how why which and of to in "
+          "on for with from have has do does can will would not there here yes hello thanks please time day good it's i'm "
+          "don't tell give make show read write",
+    "fr": "le la les un une des du de et est sont était je tu il elle nous vous ils mon ma mes ton ta tes son sa ses ce cette "
+          "que qui quoi quand où comment pourquoi quel quelle dans sur pour avec sans pas ne plus oui non bonjour merci heure "
+          "jour fait font c'est j'ai as ai au aux en y",
+    "es": "el la los las un una unos y es son era yo tú él ella nosotros mi tu su este esta que qué quién cuándo dónde cómo por "
+          "para con sin no sí hola gracias hora día en de del al muy está están hay",
+    "de": "der die das ein eine einen und ist sind war ich du er sie es wir ihr mein dein sein dieser diese was wer wann wo wie "
+          "warum in auf für mit ohne nicht ja nein hallo danke uhr tag zu von im am den dem",
+    "it": "il lo la gli le un una e è sono era io tu lui lei noi mio tuo suo questo questa che chi quando dove come perché in su "
+          "per con senza non sì no ciao grazie ora giorno di del della al sei ha ho",
+    "pt": "o a os as um uma e é são era eu você ele ela nós meu seu este esta que quem quando onde como por para com sem não "
+          "sim olá obrigado hora dia em de do da no na está"}.items()}
+
+
+def language(text, default):
+    """Language of a text, or the default when nothing points to one."""
+    words = re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)*", text.lower().replace("’", "'"))
+    words += [part for w in words if "'" in w for part in w.split("'")]
+    scores = {lang: sum(w in common for w in words) for lang, common in COMMON.items()}
+    best = max(scores.values())
+    return default if not best or scores.get(default) == best else max(scores, key=scores.get)
+
+
+def to_speech(text, lang="en"):
     """Markdown to something pleasant to hear."""
-    text = re.sub(r"```.*?(```|$)", " Le code est à l'écran. ", text, flags=re.S)
+    text = re.sub(r"```.*?(```|$)", f" {phrase('code', lang)} ", text, flags=re.S)
     text = re.sub(r"(?m)^\s*\|.*\|\s*$\n?", "", text)  # tables stay on screen
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
-    text = re.sub(r"https?://\S+", "un lien", text)
+    text = re.sub(r"https?://\S+", phrase("link", lang), text)
     text = re.sub(r"(?m)^\s*(#+|[-*•]|>)\s+", "", text)
     text = re.sub(r"[*_`~]", "", text)
     text = re.sub(r"(?<=\d)[   ](?=\d{3}(?!\d))", "", text)  # 12 500 -> 12500
     text = re.sub(r"(\d+),(\d\d)\s*€", r"\1 euros \2", text)
     text = re.sub(r"\s*€", " euros", text)
-    text = re.sub(r"\bPAB7\b", "Pabby", text, flags=re.I)
+    if lang == "fr":
+        text = re.sub(r"\bLuna\b", "Louna", text, flags=re.I)  # otherwise said with a French u
     text = "".join(c for c in text if unicodedata.category(c) not in ("So", "Sk", "Cs", "Co", "Cn"))  # emojis
     return re.sub(r"\s+", " ", text).strip()
 
@@ -96,12 +136,15 @@ def sentences(text):
 class Mouth:
     """Speaks sentences one after the other, in the background."""
 
-    def __init__(self, name):
-        path = VOICES / f"{name}.onnx"
-        if not path.exists():
-            raise VoiceError(f"Voice not found: {name}. Run: pab7 --setup-voice")
+    def __init__(self, names):
         from piper_tts import PiperVoice
-        self.voice = PiperVoice.load(path)
+        self.voices = {}
+        for lang, name in names.items():
+            path = VOICES / f"{name}.onnx"
+            if not path.exists():
+                raise VoiceError(f"Voice not found: {name}. Run: luna --setup-voice")
+            self.voices[lang] = PiperVoice.load(path)
+        self.lang = next(iter(self.voices))  # language of the conversation
         self.todo, self.buffer = queue.Queue(), ""
         self.spoken, self.ended = "", 0.0
         self.silenced, self.talking = threading.Event(), False
@@ -116,11 +159,15 @@ class Mouth:
         self.say(rest)
 
     def say(self, text):
-        text = to_speech(text)
+        self.lang = language(text, self.lang)
+        text = to_speech(text, self.lang)
         if re.search(r"\w", text) and not self.silenced.is_set():
             self.spoken = (self.spoken + " " + text)[-1500:]
             self.talking = True
-            self.todo.put(text)
+            self.todo.put((self.voices.get(self.lang) or next(iter(self.voices.values())), text))
+
+    def tell(self, key):
+        self.say(phrase(key, self.lang))
 
     def stop(self):
         """Silent until the next start()."""
@@ -139,10 +186,10 @@ class Mouth:
     def work(self):
         import sounddevice as sd
         while True:
-            text = self.todo.get()
+            voice, text = self.todo.get()
             with contextlib.suppress(Exception):  # a speaker problem must not end the conversation
                 if not self.silenced.is_set():
-                    for chunk in self.voice.synthesize(text):
+                    for chunk in voice.synthesize(text):
                         with sd.OutputStream(samplerate=chunk.sample_rate, channels=1, dtype="int16") as out:
                             samples = chunk.audio_int16_array.reshape(-1, 1)
                             for i in range(0, len(samples), 2048):
@@ -244,7 +291,7 @@ class Ears:
 # ---------- Conversation ----------
 
 class Conversation:
-    """Decides which sentences are for pab7."""
+    """Decides which sentences are for Luna."""
     FOLLOW_UP = 7  # seconds during which the wake word is not needed after an answer
 
     def __init__(self, ears, mouth, wake):
@@ -252,7 +299,7 @@ class Conversation:
         self.open_until = 0.0
 
     def request(self, heard):
-        """Text addressed to pab7, '' when it was only called, None when it is not for pab7."""
+        """Text addressed to Luna, '' when it was only called, None when it is not for Luna."""
         during = self.mouth.talking or heard.start < self.mouth.ended + 0.3
         if during and is_echo(heard.text, self.mouth.spoken):
             return None
@@ -272,8 +319,10 @@ class Conversation:
         self.open_until = time.time() + seconds
 
 
-STOP = re.compile(r"^(stop|arrete|arrete toi|tais toi|silence|annule|c est bon|chut)( merci)?$")
-LEAVE = re.compile(r"^(au revoir|bonne nuit|quitte le mode vocal|desactive le micro|coupe le micro|arrete d ecouter)\b")
+# English and French, whatever the voice.
+STOP = re.compile(r"^(stop|stop talking|be quiet|shut up|quiet|cancel|that s enough|arrete|arrete toi|tais toi|silence|annule|c est bon|chut)( merci| thanks| thank you)?$")
+LEAVE = re.compile(r"^(goodbye|good bye|good night|leave voice mode|(turn|switch) off the mic(rophone)?|stop listening|"
+                   r"au revoir|bonne nuit|quitte le mode vocal|desactive le micro|coupe le micro|arrete d ecouter)\b")
 
 
 def is_order(text, pattern):
@@ -285,13 +334,14 @@ def chime(name="Tink"):
                      stderr=subprocess.DEVNULL)
 
 
-def setup(voice):
+def setup(voices):
     """Downloads the models once. The only step that uses the network."""
     import sys
     print("Speech recognition (about 700 MB)…")
     load_ears()
     VOICES.mkdir(exist_ok=True)
-    if not (VOICES / f"{voice}.onnx").exists():
-        print(f"Voice {voice}…")
-        subprocess.run([sys.executable, "-m", "piper_tts.download_voices", "--download-dir", str(VOICES), voice], check=True)
-    print("Voice is ready. Start pab7 and type /voice")
+    for name in voices.values():
+        if not (VOICES / f"{name}.onnx").exists():
+            print(f"Voice {name}…")
+            subprocess.run([sys.executable, "-m", "piper_tts.download_voices", "--download-dir", str(VOICES), name], check=True)
+    print("Voice is ready. Start Luna and type /voice")

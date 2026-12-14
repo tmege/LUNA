@@ -1,5 +1,0 @@
-#!/bin/sh
-# Starts pab7 from any folder, with its own Python environment.
-BASE="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
-[ -x "$BASE/.venv/bin/python" ] || { echo "pab7 is not installed: see $BASE/README.md" >&2; exit 1; }
-exec "$BASE/.venv/bin/python" "$BASE/main.py" "$@"

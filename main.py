@@ -1,4 +1,4 @@
-"""pab7: terminal interface."""
+"""Luna: terminal interface."""
 import argparse
 import contextlib
 import os
@@ -42,28 +42,28 @@ from tools import clean
 
 ACCENT = "#8b5cf6"
 BANNER = r"""
-██████╗  █████╗ ██████╗ ███████╗
-██╔══██╗██╔══██╗██╔══██╗╚════██║
-██████╔╝███████║██████╔╝    ██╔╝
-██╔═══╝ ██╔══██║██╔══██╗   ██╔╝
-██║     ██║  ██║██████╔╝   ██║
-╚═╝     ╚═╝  ╚═╝╚═════╝    ╚═╝""".strip("\n")
-DICTATED = "\n\n[Message dicté à la voix"
+██╗     ██╗   ██╗███╗   ██╗ █████╗
+██║     ██║   ██║████╗  ██║██╔══██╗
+██║     ██║   ██║██╔██╗ ██║███████║
+██║     ██║   ██║██║╚██╗██║██╔══██║
+███████╗╚██████╔╝██║ ╚████║██║  ██║
+╚══════╝ ╚═════╝ ╚═╝  ╚═══╝╚═╝  ╚═╝""".strip("\n")
+DICTATED = "\n\n[Message dictated by voice"
 COMMANDS = {
     "/help": "Show commands and shortcuts",
-    "/add-dir": "Let pab7 work in another folder too: /add-dir <folder>",
+    "/add-dir": "Let Luna work in another folder too: /add-dir <folder>",
     "/clear": "Start a new conversation",
     "/compact": "Summarize the conversation to free up context",
     "/context": "Show context usage",
-    "/init": "Create a PAB7.md file with instructions for this folder",
+    "/init": "Create a LUNA.md file with instructions for this folder",
     "/memory": "Show saved notes",
-    "/mode": "Choose what pab7 may do without asking",
+    "/mode": "Choose what Luna may do without asking",
     "/model": "Switch model",
     "/resume": "Resume a past conversation from this folder",
     "/think": "Turn thinking on or off (slower, better on hard problems)",
-    "/undo": "Undo pab7's last file edit",
+    "/undo": "Undo Luna's last file edit",
     "/verify": "Automatic tests after code edits: on, off, or a command to use here",
-    "/voice": "Talk with pab7 hands-free: say its name, then your request",
+    "/voice": "Talk with Luna hands-free: say her name, then your request",
     "/exit": "Quit",
 }
 SPINNER = "·✢✳✶✻✽✻✶✳✢"
@@ -159,7 +159,7 @@ def ask(kind, title, body, question, always=None, risky=False):
                         border_style="red" if risky else ACCENT))
     say(question, "bold")
     choices = [("yes", "Yes")] + ([("always", always)] if always else []) + \
-              [("no", "No, and tell pab7 what to do differently (esc)")]
+              [("no", "No, and tell Luna what to do differently (esc)")]
     i = menu([c[1] for c in choices], start=len(choices) - 1 if risky else 0)
     answer = choices[i][0] if i is not None else "no"
     say(f"  ⎿  {'Rejected' if answer == 'no' else 'Approved'}")
@@ -235,7 +235,7 @@ class Progress:
 
 
 class Keys:
-    """While pab7 works: Esc interrupts, other keys are kept for the next message."""
+    """While Luna works: Esc interrupts, other keys are kept for the next message."""
 
     late = b""  # typed while a command was running
 
@@ -352,7 +352,7 @@ def attach(line):
         elif not ok:
             print(clean(note), file=sys.stderr)
         if ok:
-            extra += f"\n\n[Contenu déjà joint, inutile de rouvrir ce fichier : {path}]\n{result}"
+            extra += f"\n\n[Content already attached, no need to open this file again: {path}]\n{result}"
             images += getattr(result, "images", ())
     if extra and console.is_terminal:
         console.print()
@@ -431,7 +431,7 @@ class App:
                     unknown = self.suspicious(msg["content"])
                     if unknown and not redone:
                         redone = True
-                        say(f"  ⎿  Figures without a calculation ({' · '.join(unknown[:4])}): asking pab7 to redo them", "red")
+                        say(f"  ⎿  Figures without a calculation ({' · '.join(unknown[:4])}): asking Luna to redo them", "red")
                         console.print()
                         ag.messages.append(core.message("user", data.redo(unknown)))
                         continue
@@ -457,10 +457,10 @@ class App:
                 say(f"✻ Worked for {time.time() - started:.0f}s")
         except tools.Rejected:
             ag.close_turn()
-            say("  ⎿  What should pab7 do instead?")
+            say("  ⎿  What should Luna do instead?")
         except KeyboardInterrupt:
             ag.close_turn()
-            say("  ⎿  Interrupted · What should pab7 do instead?", "red")
+            say("  ⎿  Interrupted · What should Luna do instead?", "red")
         except core.ModelError as e:
             ag.close_turn()
             say(f"  ⎿  Model error: {e}", "red")
@@ -468,14 +468,14 @@ class App:
 
     def suspicious(self, text):
         """After a calculation, lists the amounts that do not come from it."""
-        msgs = [m for m in self.agent.messages if m.get("content") != text and not m.get("content", "").startswith("[Contrôle")]
+        msgs = [m for m in self.agent.messages if m.get("content") != text and not m.get("content", "").startswith("[Automatic check]")]
         return data.unverified(text, data.sources(msgs)) if data.used(msgs) else []
 
     def check_figures(self, unknown):
         if unknown:
             say(f"  ⚠ Not found in any calculation or file, check before use: {' · '.join(unknown[:8])}", "bold red")
             if self.mouth:
-                self.mouth.say("Attention, un montant n'est pas vérifié. Regarde l'écran.")
+                self.mouth.tell("unchecked")
 
     def check(self, edits, fixes):
         """Runs the project's tests after code edits. Returns what the model must fix, or None."""
@@ -499,7 +499,7 @@ class App:
         lines = clean(out).rstrip().splitlines()
         if code == 0:
             say("  ⎿  Tests passed" + (f": {lines[-1][:100]}" if lines else ""), "green")
-            self.agent.messages += [core.message("user", "[Vérification automatique] Les tests passent."),
+            self.agent.messages += [core.message("user", "[Automatic check] The tests pass."),
                                     core.message("assistant", "Bien.")]
             return None
         if code in (126, 127) or "No module named pytest" in out:
@@ -510,14 +510,14 @@ class App:
         console.print()
         if fixes >= verify.MAX_FIXES:
             say(f"Still failing after {fixes} attempts: stopping here. /undo cancels the edits one by one.", "red")
-            self.agent.messages += [core.message("user", "[Vérification automatique] Échec :\n" + out[-3000:]),
-                                    core.message("assistant", "Les tests échouent encore, je m'arrête là.")]
+            self.agent.messages += [core.message("user", "[Automatic check] Failed:\n" + out[-3000:]),
+                                    core.message("assistant", "The tests still fail, I am stopping here.")]
             return None
-        return (f"[Vérification automatique] `{command}` dans {folder} a échoué (code {code}).\n{out[-4000:]}\n\n"
-                "Corrige le code si l'échec vient de ta modification. Ne lance pas les tests toi-même : ils seront "
-                "relancés d'office après ta correction. Ne modifie pas un test juste pour le faire "
-                "passer. Si l'échec existait avant, ou vient du bac à sable (ni réseau, ni secrets), ne change rien "
-                "et explique-le en une phrase.")
+        return (f"[Automatic check] `{command}` in {folder} failed (code {code}).\n{out[-4000:]}\n\n"
+                "Fix the code if the failure comes from your change. Do not run the tests yourself: they will run "
+                "again automatically after your fix. Do not modify a test just to make it "
+                "pass. If it already failed before, or because of the sandbox (no network, no secrets), change nothing "
+                "and explain it in one sentence, in the user's language.")
 
     def save(self):
         try:
@@ -534,14 +534,14 @@ class App:
         normal_ask, normal_mode = tools.ask, tools.mode
         try:
             with console.status("Waking up the ears and the voice…"):
-                self.mouth = voice.Mouth(core.CONFIG["voice"])
+                self.mouth = voice.Mouth(core.CONFIG["voices"])
                 ears = voice.Ears()
                 ears.ready.wait()
             if ears.error:
                 raise voice.VoiceError(ears.error)
 
             def ask_aloud(*args, **kwargs):
-                self.mouth.say("J'ai besoin de ton accord à l'écran.")
+                self.mouth.tell("permission")
                 return normal_ask(*args, **kwargs)
             tools.ask, tools.mode = ask_aloud, "manual"  # anyone in the room can talk: edits always need the keyboard
             talk = voice.Conversation(ears, self.mouth, wake)
@@ -563,7 +563,7 @@ class App:
                     request = self.answer(talk, request)
         except (ImportError, voice.VoiceError, OSError) as e:
             say(f"  ⎿  Voice is not available: {e}", "red")
-            say("     To install it: see the README, then run pab7 --setup-voice")
+            say(f"     To install it, run: {core.tools.BASE}/install.sh")
         except KeyboardInterrupt:
             pass
         finally:
@@ -576,7 +576,7 @@ class App:
         say("  ⎿  Voice mode off, the microphone is closed")
 
     def hear(self, talk, wake):
-        """Waits for a sentence meant for pab7. None when the user leaves with Esc."""
+        """Waits for a sentence meant for Luna. None when the user leaves with Esc."""
         left, start = threading.Event(), time.time()
 
         class Status:
@@ -605,6 +605,7 @@ class App:
         say("🎙 " + request, "")
         console.print()
         self.mouth.start()
+        self.mouth.lang = voice.language(request, self.mouth.lang)  # before a short answer such as "Rome."
         talk.open_until = 0.0
         finished, interruption = threading.Event(), []
 
@@ -617,9 +618,10 @@ class App:
                     return
         watcher = threading.Thread(target=watch, daemon=True)
         watcher.start()
-        self.turn(f"{request}{DICTATED}. Heure actuelle, fiable : {time.strftime('%H h %M')}. La transcription peut "
-                  "contenir des erreurs. Ta réponse sera lue à voix haute : phrases courtes, sans liste, tableau ni mise "
-                  "en forme. Une à trois phrases suffisent, sauf si on te demande un récit, une recette ou des détails.]")
+        self.turn(f"{request}{DICTATED}. Current time, reliable: {time.strftime('%H:%M')}. The transcription may "
+                  "contain mistakes. Your answer will be read out loud, in the language of the message: short sentences, "
+                  "no list, table or formatting. One to three sentences are enough, unless asked for a story, a recipe "
+                  "or details.]")
         with Keys(self.mouth.stop):
             self.mouth.wait()
         finished.set()
@@ -642,7 +644,7 @@ class App:
             t.add_row("", "")
             for k, v in (("@path", "Attach a file, image or PDF (or drop it in the window)"), ("!command", "Run a shell command yourself"),
                          ("shift+tab", "Switch mode: manual, accept edits, plan, auto"),
-                         ("esc", "Interrupt pab7"), ("ctrl+j", "New line (or \\ then enter)"),
+                         ("esc", "Interrupt Luna"), ("ctrl+j", "New line (or \\ then enter)"),
                          ("ctrl+c twice", "Quit")):
                 t.add_row(Text(k, ACCENT), v)
             console.print(Padding(t, (0, 2)))
@@ -665,7 +667,7 @@ class App:
         elif name == "/add-dir":
             rest = line[len(name):].strip().strip("'\"")
             if not rest:
-                return say("\n".join(["Folders pab7 can work in:"] + [f"  {short(r)}" for r in tools.roots]
+                return say("\n".join(["Folders Luna can work in:"] + [f"  {short(r)}" for r in tools.roots]
                                      + [f"  {short(r)} (read only)" for r in sorted(tools.readable)]), "")
             path = Path(os.path.expanduser(re.sub(r"\\(.)", r"\1", rest))).resolve()
             if not path.is_dir():
@@ -674,9 +676,9 @@ class App:
                 return say("  ⎿  This folder holds secrets: not allowed", "red")
             if path not in tools.roots:
                 tools.roots.append(path)
-                ag.messages += [core.message("user", f"[Tu peux maintenant travailler aussi dans {path}]"),
-                                core.message("assistant", "Compris.")]
-            say(f"  ⎿  pab7 can now read and write in {short(path)} until you quit")
+                ag.messages += [core.message("user", f"[You can now work in {path} too]"),
+                                core.message("assistant", "Understood.")]
+            say(f"  ⎿  Luna can now read and write in {short(path)} until you quit")
         elif name == "/voice":
             self.talk()
         elif name == "/mode":
@@ -696,9 +698,9 @@ class App:
                 return say(f"  ⎿  {e}", "red")
             what = "removed (it was new)" if created else "restored to its previous version"
             say(f"  ⎿  {short(path)} {what}")
-            ag.messages += [core.message("user", f"[J'ai annulé ta dernière modification de {path}. "
-                                                 f"{'Le fichier est supprimé' if created else 'Ancienne version rétablie'}.]"),
-                            core.message("assistant", "C'est noté.")]
+            ag.messages += [core.message("user", f"[I undid your last change to {path}. "
+                                                 f"{'The file is deleted' if created else 'The previous version is back'}.]"),
+                            core.message("assistant", "Noted.")]
             self.save()
         elif name == "/verify":
             rest = line[len(name):].strip()
@@ -721,7 +723,7 @@ class App:
                 core.CONFIG["model"] = names[i]
                 tools.vision = core.can_see()
                 ag.ready.clear()
-            say(f"  ⎿  Model: {core.CONFIG['model']} (edit config.json to change the default)")
+            say(f"  ⎿  Model: {core.CONFIG['model']} (to keep it, set \"model\" in config.local.json)")
         elif name == "/resume":
             found = ag.sessions()[:9]
             if not found:
@@ -736,23 +738,23 @@ class App:
             ag.cancelled = False
             try:
                 msg = self.generate(ag.messages + [{"role": "user", "content":
-                    "Résume notre conversation pour pouvoir la continuer : objectif, décisions, fichiers concernés, "
-                    "ce qui reste à faire. 200 mots maximum, sans utiliser d'outil."}], label="Compacting…")
+                    "Summarize our conversation so that we can continue it: goal, decisions, files involved, "
+                    "what remains to be done. 200 words at most, without any tool, in the language we have been using."}], label="Compacting…")
             except KeyboardInterrupt:
                 return say("  ⎿  Interrupted", "red")
             except core.ModelError as e:
                 return say(f"  ⎿  Model error: {e}", "red")
             if not msg["content"].strip():
                 return say("  ⎿  No summary produced: conversation left unchanged", "red")
-            ag.messages[core.HEAD:] = [{"role": "user", "content": "Résumé de notre conversation jusqu'ici :\n" + msg["content"]},
-                               {"role": "assistant", "content": "Compris, on continue."}]
+            ag.messages[core.HEAD:] = [{"role": "user", "content": "Summary of our conversation so far:\n" + msg["content"]},
+                               {"role": "assistant", "content": "Understood, let's continue."}]
             ag.tokens = ag.size() // 3
             self.save()
             say("  ⎿  Conversation compacted")
         elif name == "/init":
-            self.turn("Regarde rapidement ce dossier (liste, puis les 2 ou 3 fichiers les plus utiles), puis crée le "
-                      "fichier PAB7.md : à quoi sert le dossier, son organisation, les commandes utiles. 30 lignes "
-                      "maximum, uniquement des faits vérifiés.")
+            self.turn("Take a quick look at this folder (list it, then the 2 or 3 most useful files), then create the "
+                      "file LUNA.md: what the folder is for, how it is organized, useful commands. 30 lines "
+                      "at most, only verified facts, in the main language of the folder's files.")
         else:
             say(f"Unknown command: {name}. Type /help.", "red")
 
@@ -776,7 +778,7 @@ class App:
             return say(f"  ⎿  {e}", "red")
         say("  ⎿  " + "\n     ".join((clean(out).rstrip() or "(no output)").splitlines()), "" if code == 0 else "red")
         self.agent.messages += [
-            {"role": "user", "content": f"J'ai exécuté : {command}\nCode {code}\n{out[:tools.MAX_OUTPUT]}"},
+            {"role": "user", "content": f"I ran: {command}\nExit code {code}\n{out[:tools.MAX_OUTPUT]}"},
             {"role": "assistant", "content": "Vu."}]
 
     # ----- Input -----
@@ -842,7 +844,7 @@ class App:
         console.print()
         say(f"  {core.CONFIG['model']} · runs locally · {short(os.getcwd())}")
         if tools.roots[0] == tools.HOME or tools.roots[0] in tools.HOME.parents:
-            say("  Launched from your home folder: pab7 can access all of it. Start it in a project to limit it.", ACCENT)
+            say("  Launched from your home folder: Luna can access all of it. Start it in a project to limit it.", ACCENT)
         say("  /help for commands · @ to attach a file · shift+tab to switch mode")
         console.print()
 
@@ -926,7 +928,7 @@ def headless(request):
             print()
         if not piece.get("tool_calls"):
             unknown = data.unverified(piece["content"], data.sources(
-                m for m in ag.messages if not m["content"].startswith("[Contrôle"))) if hold else []
+                m for m in ag.messages if not m["content"].startswith("[Automatic check]"))) if hold else []
             if unknown and not redone:
                 redone = True
                 print(f"Figures without a calculation, asking again: {' · '.join(unknown)}", file=sys.stderr)
@@ -946,8 +948,8 @@ def headless(request):
             try:
                 result, _ = tools.call(name, args)
             except tools.Rejected:
-                result = ("ERROR: edits and commands are not allowed in one-shot mode (pab7 -p). "
-                          "Tell the user to open pab7 without -p to do this.")
+                result = ("ERROR: edits and commands are not allowed in one-shot mode (luna -p). "
+                          "Tell the user to open Luna without -p to do this.")
             if name == "Data":
                 print("  " + summary(name, result, True), file=sys.stderr)
             ag.messages.append(core.message("tool", result, getattr(result, "images", ()), tool_name=name))
@@ -955,7 +957,7 @@ def headless(request):
 
 
 def has_piped_input(with_question):
-    """With a question, only reads real pipes and files: otherwise pab7 could wait forever."""
+    """With a question, only reads real pipes and files: otherwise Luna could wait forever."""
     if sys.stdin.isatty():
         return False
     mode = os.fstat(sys.stdin.fileno()).st_mode
@@ -963,7 +965,7 @@ def has_piped_input(with_question):
 
 
 def main():
-    p = argparse.ArgumentParser(prog="pab7", description="Local personal assistant.")
+    p = argparse.ArgumentParser(prog="luna", description="Local personal assistant.")
     p.add_argument("prompt", nargs="*", help="first message")
     p.add_argument("-p", "--print", action="store_true", help="print one answer and exit")
     p.add_argument("-c", "--continue", dest="resume", action="store_true",
@@ -971,31 +973,31 @@ def main():
     p.add_argument("-r", "--resume", dest="pick", action="store_true",
                    help="choose a past conversation from this folder")
     p.add_argument("--add-dir", action="append", default=[], metavar="FOLDER",
-                   help="another folder pab7 can work in (can be repeated)")
+                   help="another folder Luna can work in (can be repeated)")
     p.add_argument("--voice", action="store_true", help="start in hands-free voice mode")
     p.add_argument("--setup-voice", action="store_true", help="download the voice models (once)")
     p.add_argument("--mode", choices=["manual", "accept-edits", "plan", "auto"], default="manual",
-                   help="what pab7 may do without asking (default: manual)")
+                   help="what Luna may do without asking (default: manual)")
     args = p.parse_args()
     tools.mode = args.mode.replace("-", " ")
     for folder in args.add_dir:
         path = Path(folder).expanduser().resolve()
         if not path.is_dir() or tools.is_secret(path):
-            sys.exit(f"pab7: cannot use this folder: {folder}")
+            sys.exit(f"luna: cannot use this folder: {folder}")
         tools.roots.append(path)
     if args.setup_voice:
         core.load_config()
         try:
-            return voice.setup(core.CONFIG["voice"])
+            return voice.setup(core.CONFIG["voices"])
         except ImportError:
-            sys.exit("pab7: install the voice packages first (requirements-voice.txt, see the README)")
+            sys.exit("luna: the voice packages are missing. Run install.sh again")
     request = " ".join(args.prompt)
     if has_piped_input(bool(request)):
         piped = sys.stdin.read().strip()
         request = f"{request}\n\n{piped}".strip() if piped else request
     interactive = sys.stdin.isatty() and sys.stdout.isatty() and not args.print
     if not interactive and not request:
-        sys.exit("pab7: no question given.")
+        sys.exit("luna: no question given.")
     try:
         core.load_config()
         if interactive:
@@ -1005,7 +1007,7 @@ def main():
             core.start_server()
             sys.exit(headless(request))
     except core.ModelError as e:
-        sys.exit(f"pab7: {e}")
+        sys.exit(f"luna: {e}")
     except KeyboardInterrupt:
         sys.exit(130)
     tools.ask = ask
@@ -1025,7 +1027,7 @@ def main():
         app.command("/voice")
     app.loop(request)
     if app.agent.file:
-        say("\nResume this session with: pab7 --continue")
+        say("\nResume this session with: luna --continue")
 
 
 if __name__ == "__main__":

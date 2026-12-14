@@ -6,5 +6,6 @@ sauvegardes/
 __pycache__/
 .DS_Store
 .env*
-pab7-test-*/
-voices/
+luna-test-*/
+voices
+config.local.json

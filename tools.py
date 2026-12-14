@@ -1,4 +1,4 @@
-"""Tools pab7 can use, and the rules that protect files and secrets."""
+"""Tools Luna can use, and the rules that protect files and secrets."""
 import ast
 import base64
 import contextlib
@@ -40,7 +40,7 @@ MODES = ["manual", "accept edits", "plan", "auto"]
 mode = "manual"
 allowed_commands = set()  # exact commands approved for the session
 changes = []  # edits of the session, for /undo: (path, backup or None if created, date after writing)
-roots = [Path.cwd().resolve()]  # folders pab7 works in: the launch folder, plus /add-dir
+roots = [Path.cwd().resolve()]  # folders Luna works in: the launch folder, plus /add-dir
 readable = set()  # other folders and files opened for reading during the session
 seen = {}  # path -> modification time when it was read
 
@@ -380,7 +380,7 @@ def undo():
         raise Refusal("Nothing to undo in this session.")
     p, previous, stamp = changes[-1]
     if not p.exists() or p.stat().st_mtime_ns != stamp:
-        raise Refusal(f"{p} was changed or removed since pab7's edit: not touching it."
+        raise Refusal(f"{p} was changed or removed since Luna's edit: not touching it."
                       + (f" Previous version: {previous}" if previous else ""))
     backup(p)
     if previous is None:

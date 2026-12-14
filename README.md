@@ -1,140 +1,154 @@
-# PAB7
+# Luna
 
-Assistant personnel dans le terminal, sur le modèle de Claude Code, mais qui tourne en local avec [Ollama](https://ollama.com). Prévu pour macOS. Interface en anglais, réponses dans ta langue.
+**L**ocal **U**niversal **N**eural **A**ssistant
+
+A personal assistant in your terminal, in the style of Claude Code, that runs entirely on your Mac with [Ollama](https://ollama.com). She reads your files, does calculations, writes documents, runs commands and can talk with you. She answers in the language you use.
+
+Independent project, not affiliated with Anthropic.
 
 ## Installation
 
-Il faut [Homebrew](https://brew.sh) et [uv](https://docs.astral.sh/uv/).
+You need a Mac with an Apple chip (M1 or later), at least 16 GB of memory (32 GB recommended) and 12 to 25 GB of free disk space.
+
+1. Open the **Terminal**: press ⌘ + Space, type `Terminal`, then Enter.
+2. Paste this line, then Enter:
 
 ```sh
-brew install ollama
-ollama serve                # dans un autre terminal, le temps du téléchargement
-ollama pull qwen3.8:27b     # 18 Go, prévu pour 32 Go de RAM
-uv venv --python 3.13 .venv
-uv pip install --python .venv/bin/python -r requirements.txt
-mkdir -p ~/.local/bin
-ln -s "$PWD/bin/pab7" ~/.local/bin/pab7
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/tmege/luna/main/install.sh)"
 ```
 
-`~/.local/bin` doit être dans le `PATH`. Ensuite, `pab7` démarre Ollama tout seul si besoin.
+3. Let it work. If it asks for a password, it is the one of your Mac, to install [Homebrew](https://brew.sh). Nothing shows while you type it: this is normal. The download takes from a few minutes to several hours, depending on your connection.
+4. When you see `luna is installed`, open a **new** Terminal window. Type `cd` and a space, drag the folder you want to work on into the window, press Enter. Then type `luna` and press Enter.
 
-## Lancer
+If something is interrupted or fails, paste the same line: the installation resumes. **To update**, paste the same line too.
 
-| Commande | Effet |
+| Memory of the Mac | Model installed | Download |
+|---|---|---|
+| 32 GB or more | `qwen3.8:27b` | 18 GB |
+| 16 to 31 GB | `qwen3.5:9b`, lighter, makes more mistakes | 7 GB |
+
+What the script installs: Homebrew, [Ollama](https://ollama.com) and [uv](https://docs.astral.sh/uv/) if they are missing, Luna in `~/luna`, the language and voice models, and the `luna` command. It adds one line to `~/.zshrc` if needed. From a copy of the project, `./install.sh` does the same in place, and `./install.sh --no-voice` leaves the voice out.
+
+**To uninstall**: run `ollama rm` followed by the name of the model, then delete the `~/luna` folder (it also holds your notes and conversations) and `~/.local/bin/luna`.
+
+## Starting it
+
+| Command | Effect |
 |---|---|
-| `pab7` | ouvre une conversation dans le dossier courant |
-| `pab7 "question"` | ouvre une conversation avec ce premier message |
-| `pab7 --continue` ou `-c` | reprend la dernière conversation de ce dossier |
-| `pab7 --resume` ou `-r` | choisit une ancienne conversation de ce dossier |
-| `pab7 -p "question"` | une seule réponse ; modifications et commandes refusées, sauf avec `--mode` |
-| `cat f.txt \| pab7 -p "Résume"` | pareil, avec l'entrée standard |
+| `luna` | opens a conversation in the current folder |
+| `luna "question"` | opens a conversation with this first message |
+| `luna --continue` or `-c` | resumes the last conversation of this folder |
+| `luna --resume` or `-r` | picks a past conversation of this folder |
+| `luna -p "question"` | a single answer; edits and commands are refused, unless `--mode` is given |
+| `cat f.txt \| luna -p "Summarize"` | same, with standard input |
 
-## Dans la conversation
+## In the conversation
 
 | | |
 |---|---|
-| `/help` | liste des commandes |
-| `/clear`, `/compact`, `/context` | vider, résumer, mesurer la conversation |
-| `/resume` | reprendre une ancienne conversation |
-| `/model`, `/think` | changer de modèle, activer la réflexion |
-| `/memory` | voir les notes |
-| `/undo` | annuler la dernière modification de fichier faite par PAB7 dans cette session ; à répéter pour remonter |
-| `/verify` | tests automatiques : `on`, `off`, ou la commande à utiliser pour ce dossier |
-| `/init` | créer un `PAB7.md`, des consignes propres au dossier |
-| `/exit` | quitter |
-| `@fichier` | joindre un fichier ; on peut aussi glisser une image, un PDF, un CSV ou un Excel dans la fenêtre |
-| `!commande` | lancer une commande toi-même ; sa sortie rejoint la conversation |
-| Échap | interrompre |
-| Maj+Tab ou `/mode` | changer de mode (voir plus bas) |
-| `/add-dir dossier` | l'autoriser à travailler aussi dans un autre dossier |
-| Ctrl+J | nouvelle ligne |
+| `/help` | list of commands |
+| `/clear`, `/compact`, `/context` | empty, summarize or measure the conversation |
+| `/resume` | resume a past conversation |
+| `/model`, `/think` | switch model, turn thinking on |
+| `/memory` | see the notes |
+| `/undo` | undo Luna's last file edit of this session; repeat to go further back |
+| `/verify` | automatic tests: `on`, `off`, or the command to use for this folder |
+| `/init` | create a `LUNA.md`, instructions for this folder |
+| `/exit` | quit |
+| `@file` | attach a file; you can also drag an image, a PDF, a CSV or an Excel file into the window |
+| `!command` | run a command yourself; its output joins the conversation |
+| Esc | interrupt |
+| Shift+Tab or `/mode` | switch mode (see below) |
+| `/add-dir folder` | let her work in another folder too |
+| Ctrl+J | new line |
 
-## Voix
+## Voice
 
-Installation, une seule fois (environ 750 Mo à télécharger) :
+The voice is installed with the rest (about 800 MB). Type `/voice` in a conversation, or run `luna --voice`:
 
-```sh
-uv pip install --python .venv/bin/python -r requirements-voice.txt
-pab7 --setup-voice
+- "**Luna**, what time is it?" in one go, or "Luna", a sound, then your request.
+- After an answer, you have 7 seconds to go on without saying her name again.
+- "**Luna, stop**" interrupts her. "Luna, good night" or Esc leaves voice mode and closes the microphone.
+
+The first time, macOS asks to let your terminal use the microphone.
+
+**Languages.** She understands [25 European languages](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) and speaks with the voice of the language you use. English and French voices are included. To add another, pick one from [the list](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/VOICES.md), write it in `config.local.json`, then run `luna --setup-voice`:
+
+```json
+{"voices": {"en": "en_US-ljspeech-medium", "es": "es_ES-davefx-medium"}}
 ```
 
-Ensuite, `/voice` dans une conversation, ou `pab7 --voice` :
+The spoken language is detected among English, French, Spanish, German, Italian and Portuguese. Voice commands such as "stop" exist in English and French.
 
-- « **Pabby**, quelle heure est-il ? » d'une traite, ou « Pabby », un signal sonore, puis ta demande.
-- Après une réponse, tu as 7 secondes pour enchaîner sans redire son nom.
-- « **Pabby, stop** » l'interrompt. « Pabby, bonne nuit » ou Échap quitte le mode vocal et ferme le micro.
+**Privacy.** While voice mode is on, everything said near the microphone is transcribed on your Mac, to look for "Luna". The rest is forgotten at once: no sound and no text is saved. Requests made to Luna are kept with the conversation, like a typed message.
 
-La première fois, macOS demande l'accès au micro pour ton terminal.
+**Safety.** Luna does not recognize who is talking. Voice mode therefore goes back to `manual`, and permissions are given on the keyboard. She can still read the files of the working folder out loud.
 
-**Confidentialité.** Quand le mode vocal est actif, tout ce qui se dit près du micro est transcrit sur ton Mac, pour y chercher « Pabby ». Le reste est oublié aussitôt : ni son, ni texte enregistré. Les demandes adressées à PAB7 sont gardées avec la conversation, comme un message tapé.
+**Limits.** A sentence that starts with "Luna" wakes her, even if you are talking about someone else. With the speakers of the Mac, interrupting her while she talks is less reliable than with headphones. `wake_word` in `config.local.json` changes the word.
 
-**Sécurité.** PAB7 ne reconnaît pas qui parle. Le mode vocal repasse donc en `manual`, et les autorisations se donnent au clavier. Il peut toutefois lire à voix haute les fichiers du dossier de travail.
+Built with [onnx-asr](https://github.com/istupakov/onnx-asr) and Parakeet v3 (listening), Silero (speech detection) and [Piper](https://github.com/OHF-Voice/piper1-gpl) (speaking).
 
-**Limites.** « Pabby » n'est pas un vrai mot : il est reconnu par ses transcriptions voisines (Baby, Paby, Fabi…, liste `VARIANTS` dans `voice.py`). Une phrase qui commence par « Baby » le réveille donc aussi. Avec les haut-parleurs du Mac, l'interrompre pendant qu'il parle est moins fiable qu'avec un casque.
+## Working folder
 
-Dans `config.json` : `wake_word` change le mot, `voice` change la voix (`fr_FR-tom-medium`, `fr_FR-upmc-medium`, `fr_FR-siwis-medium`…, à télécharger avec `pab7 --setup-voice`).
+Luna works in the folder where she is started. Anywhere else, she asks: once, or for the whole session. To let her read and write in another folder: `/add-dir ~/Documents/Accounts`, or `luna --add-dir ~/Documents/Accounts`. A file that you attach with `@` or drag in is read without asking.
 
-Briques : [onnx-asr](https://github.com/istupakov/onnx-asr) avec Parakeet v3 (écoute), Silero (détection de parole), [Piper](https://github.com/OHF-Voice/piper1-gpl) (voix).
-
-## Dossier de travail
-
-PAB7 travaille dans le dossier où il est lancé. Ailleurs, il demande : une fois, ou pour toute la session. Pour lui ouvrir un autre dossier en lecture et en écriture : `/add-dir ~/Documents/Compta`, ou `pab7 --add-dir ~/Documents/Compta`. Un fichier que tu joins avec `@` ou que tu glisses est lu sans question.
-
-Lance-le dans un dossier précis : depuis ton dossier personnel, il aurait accès à tout.
+Start her in a specific folder: from your home folder, she would have access to everything.
 
 ## Modes
 
-| Mode | Modifier un fichier | Lancer une commande |
+| Mode | Edit a file | Run a command |
 |---|---|---|
-| `manual` (au départ) | demande | demande |
-| `accept edits` | fait | demande |
-| `plan` | interdit | interdit |
-| `auto` | fait | fait, sauf si elle est repérée comme risquée |
+| `manual` (at start) | asks | asks |
+| `accept edits` | does it | asks |
+| `plan` | forbidden | forbidden |
+| `auto` | does it | does it, unless it is spotted as risky |
 
-Dans tous les modes, il demande avant de sortir du dossier, et les secrets restent bloqués. Pour démarrer dans un mode : `pab7 --mode auto`. Avec `pab7 -p`, ce qui demanderait un accord est refusé.
+In every mode, she asks before leaving the folder, and secrets stay blocked. To start in a mode: `luna --mode auto`. With `luna -p`, anything that would need permission is refused.
 
-**En mode `auto`**, une commande non repérée comme risquée, par exemple un script, peut modifier ou supprimer des fichiers du dossier, sans sauvegarde ni `/undo`. Utilise-le dans un projet suivi par Git ou sur une copie, pas sur ta comptabilité d'origine.
+**In `auto` mode**, a command that is not spotted as risky, a script for example, can modify or delete files of the folder, without backup or `/undo`. Use it in a project tracked by Git or on a copy, not on your original accounts.
 
-## Vérification automatique
+## Automatic checks
 
-Après une modification de code, PAB7 cherche les tests du projet (npm, pytest, unittest, cargo, go, make), demande l'accord pour les lancer, puis corrige en cas d'échec, 3 fois au maximum. Les fichiers Python, JSON et shell ont aussi un contrôle de syntaxe immédiat. Les tests tournent sans réseau, même local : ceux qui en ont besoin échoueront.
+After a code change, Luna looks for the project's tests (npm, pytest, unittest, cargo, go, make), asks to run them, then fixes failures, 3 times at most. Python, JSON and shell files also get an immediate syntax check. Tests run without any network, even local: those that need it will fail.
 
-## Comptabilité et calculs
+## Accounting and calculations
 
-Demande simplement : « Quel est le total HT par client dans ventes.csv ? », « Quelles factures de factures.xlsx ne sont pas dans banque.csv ? ». On peut aussi glisser un fichier CSV ou Excel dans la fenêtre.
+Just ask: "What is the total before tax per client in sales.csv?", "Which invoices of invoices.xlsx are not in bank.csv?". You can also drag a CSV or Excel file into the window.
 
-Le modèle choisit le calcul ; c'est [DuckDB](https://duckdb.org) qui le fait, au centime près. Les fichiers Excel sont lus par [Calamine](https://github.com/dimastbk/python-calamine). Les deux sont sous licence MIT et tournent en local. Les fichiers ne sont jamais modifiés.
+The model chooses the calculation; [DuckDB](https://duckdb.org) does it, to the cent. Excel files are read by [Calamine](https://github.com/dimastbk/python-calamine). Both run locally. Your files are never modified.
 
-- **Alertes ⚠** : montants illisibles (ignorés dans le calcul), doublons, unités mélangées, lignes « Total » qui seraient comptées deux fois. Lis-les toujours.
-- **Résultat brut** : il s'affiche sous `Data(…)`. En cas de différence avec la phrase du modèle, c'est lui qui compte.
-- **Chiffres sans source** : en test, le modèle a parfois calculé un montant de tête, et faux. PAB7 le détecte et lui fait refaire le calcul, une fois. S'il en reste, ils sont signalés en rouge : ne les utilise pas. En mode vocal, rien n'est lu avant ce contrôle.
+- **⚠ alerts**: unreadable amounts (left out of the calculation), duplicates, mixed units, "Total" lines that would be counted twice. Always read them.
+- **Raw result**: shown under `Data(…)`. If it differs from the model's sentence, the raw result is right.
+- **Figures without a source**: in tests, the model sometimes worked out an amount by itself, and got it wrong. Luna detects this and has it redo the calculation, once. If some remain, they are shown in red: do not use them. In voice mode, nothing is read out before this check.
 
-Le calcul est exact, mais le modèle peut choisir le **mauvais calcul** : mauvaise colonne, filtre oublié, jours comptés à la place des ventes (vu en test), TVA arrondie au total et non par facture. Ce n'est pas un logiciel de comptabilité certifié : fais valider les déclarations et le bilan. Dans un Excel, les formules sont lues avec leur dernière valeur enregistrée.
+The calculation is exact, but the model can choose the **wrong calculation**: wrong column, missing filter, days counted instead of sales (seen in tests), VAT rounded on the total instead of per invoice. This is not certified accounting software: have your tax returns and balance sheet checked by a professional. Excel formulas are read with their last saved value.
 
-## Créer des fichiers
+## Creating files
 
-- **CSV et Excel** : « Mets le CA par client dans ca.xlsx ». Le résultat du calcul va directement dans le fichier, sans recopie par le modèle. Les CSV sont prévus pour un Excel français (points-virgules, virgules décimales).
-- **PDF** : « Fais-en un rapport PDF avec une introduction et ce tableau ». Les tableaux viennent directement des calculs ; **le texte autour est écrit par le modèle et doit être relu** (il a par exemple écrit « un tiers » pour 38 %).
+- **CSV and Excel**: "Put the revenue per client in revenue.xlsx". The result goes straight into the file, without being copied by the model. CSV files follow the French Excel format (semicolons, decimal commas).
+- **PDF**: "Make a PDF report with an introduction and this table". Tables come straight from the calculations; **the text around them is written by the model and must be reviewed** (it once wrote "a third" for 38%).
 
-Un aperçu s'affiche avant chaque création, et `/undo` l'annule. Un fichier remplacé est d'abord copié dans `backups/`. Les factures ne sont pas prises en charge : ni numérotation, ni mentions légales, ni facturation électronique.
+A preview is shown before each file is created, and `/undo` cancels it. A replaced file is first copied into `backups/`. Invoices are not supported: no numbering, legal notices or electronic invoicing.
 
-## Limites de la protection
+## Limits of the protection
 
-- Les secrets sont reconnus à leur **nom ou emplacement** (`.env`, `.ssh`, `*.pem`, « password »…). Un mot de passe dans un fichier au nom banal n'est pas détecté.
-- Les commandes de PAB7 tournent dans le bac à sable de macOS : pas de réseau, pas de secrets, pas de lecture dans le reste du dossier personnel (sauf les programmes installés), et écriture limitée au dossier de travail et aux fichiers temporaires. Dans ce dossier, elles peuvent modifier ou supprimer sans sauvegarde.
-- Les commandes que tu lances avec `!` ne passent pas par le bac à sable.
-- La détection des commandes risquées est une aide, pas une garantie.
+- Secrets are recognized by their **name or location** (`.env`, `.ssh`, `*.pem`, "password"…). A password in a file with an ordinary name is not detected.
+- Luna's commands run in the macOS sandbox: no network, no secrets, no reading in the rest of your home folder (except installed programs), and writing only in the working folder and temporary files. In that folder, they can modify or delete without a backup.
+- Commands that you run with `!` are not sandboxed.
+- Spotting risky commands is a help, not a guarantee.
 
-## Fichiers
+## Files
 
 | | |
 |---|---|
-| `main.py`, `agent.py`, `tools.py`, `data.py`, `export.py`, `verify.py`, `voice.py` | interface, dialogue avec le modèle, outils et protections, calculs, création de fichiers, tests automatiques, voix |
-| `prompt.md` | les consignes de l'assistant |
-| `config.json` | modèle et réglages |
-| `memory/`, `backups/` | notes, conversations et sauvegardes ; jamais versionnés |
+| `main.py`, `agent.py`, `tools.py`, `data.py`, `export.py`, `verify.py`, `voice.py` | interface, dialogue with the model, tools and protections, calculations, file creation, automatic tests, voice |
+| `prompt.md` | the assistant's instructions |
+| `config.json` | default settings |
+| `config.local.json` | your settings: they take priority and updates keep them |
+| `install.sh` | installation and update |
+| `memory/`, `backups/` | notes, conversations and backups; never versioned |
 
-Voir aussi [la documentation du modèle local](docs/modele.md).
+See also [the local model](docs/model.md).
 
 ## Tests
 

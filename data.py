@@ -298,7 +298,8 @@ def show(v):
             t = whole + "." + cents.rstrip("0").ljust(2, "0")
         return t
     if isinstance(v, float):
-        return f"{v:.6f}".rstrip("0").rstrip(".") + " (approx.)" if v != int(v) else str(int(v))
+        t = f"{v:.6f}".rstrip("0").rstrip(".")
+        return t + " (unrounded)" if len(t.partition(".")[2]) > 2 else t
     return " ".join(str(v).split())[:80]
 
 
@@ -395,8 +396,9 @@ def used(messages):
 
 def redo(amounts):
     """Message sent back to the model when it states figures it did not calculate."""
-    return (f"[Contrôle automatique] Ces montants ne viennent d'aucun calcul ni fichier : {' · '.join(amounts[:8])}. "
-            "Ne les garde pas. Fais le calcul avec l'outil Data, puis redonne la réponse complète et corrigée.")
+    return (f"[Automatic check] These amounts come from no calculation or file: {' · '.join(amounts[:8])}. "
+            "Do not keep them. Do the calculation with the Data tool, then give the complete corrected answer again, "
+            "in the same language as before.")
 
 
 def unverified(answer, sources):

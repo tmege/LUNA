@@ -53,7 +53,7 @@ def to_xlsx(names, rows):
     import xlsxwriter
     out = io.BytesIO()
     book = xlsxwriter.Workbook(out, {"in_memory": True})
-    sheet = book.add_worksheet("Résultat")
+    sheet = book.add_worksheet("Result")
     head = book.add_format({"bold": True, "bg_color": "#DCE6F1", "bottom": 1})
     for i, name in enumerate(names):
         sheet.write_string(0, i, str(name), head)
