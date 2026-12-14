@@ -15,6 +15,9 @@ MAX_ROWS = 60  # rows of a result given to the model
 TOTAL_WORDS = re.compile(r"^\s*(sous[- ]?total|total|totaux|grand total|subtotal|report|à reporter|solde (initial|final|au))\b", re.I)
 
 
+INCLUDED = "they ARE COUNTED unless the query excludes them"
+
+
 class DataError(Exception):
     pass
 
@@ -243,15 +246,17 @@ def load(con, path, table, sheet=""):
     lines = [n for n, _ in body]
     totals = [n for n, r in body if any(isinstance(c, str) and TOTAL_WORDS.match(c) for c in r)]
     if totals:
-        warnings.append(f"line(s) {', '.join(map(str, totals[:10]))} look like totals or balances: they would be "
-                        f"counted twice in a sum. Exclude them with WHERE _line NOT IN ({', '.join(map(str, totals[:50]))})")
+        warnings.append(f"line(s) {', '.join(map(str, totals[:10]))} look like totals or balances: {INCLUDED}. "
+                        f"To exclude them: WHERE _line NOT IN ({', '.join(map(str, totals[:50]))})")
     counts = {}
     for n, r in body:
         counts.setdefault(tuple(r), []).append(n)
     same = [v for v in counts.values() if len(v) > 1]
     if same:
-        warnings.append(f"{sum(len(v) - 1 for v in same)} exact duplicate line(s), e.g. lines "
-                        f"{' and '.join(map(str, same[0][:2]))}: check with the user before counting them")
+        extra = [n for v in same for n in v[1:]]
+        warnings.append(f"{len(extra)} exact duplicate line(s), e.g. lines {' and '.join(map(str, same[0][:2]))}: "
+                        f"{INCLUDED}. To count them once: WHERE _line NOT IN ({', '.join(map(str, extra[:50]))}). "
+                        "Tell the user which choice you made")
 
     used, columns, described = {"_line"}, [("_line", "INTEGER", lines)], []
     for i, title in enumerate(titles):
@@ -311,6 +316,8 @@ def query(paths, sql="", sheet=""):
             warnings += warn
         # From here on, the query can touch neither files, network nor settings.
         con.execute("SET enable_external_access=false; SET lock_configuration=true")
+        if sql.strip() and not re.search(r"\b_line\b|\bdistinct\b", sql, re.I):
+            warnings = [w.replace(INCLUDED, "they ARE COUNTED in this result") for w in warnings]
         alert = "".join(f"\nWARNING {w}" for w in warnings)
         if not sql.strip():
             return "\n".join(described) + "\n  _line = line number in the file" + alert

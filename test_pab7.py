@@ -224,6 +224,8 @@ class Tests(unittest.TestCase):
         self.assertIn("1 exact duplicate", info)
         r = tools.Data([f], "SELECT sum(montant_ht) FROM data WHERE _line NOT IN (8)")
         self.assertIn("\n1235.06\n", r)
+        self.assertIn("unless the query excludes", r)
+        self.assertIn("ARE COUNTED in this result", tools.Data([f], "SELECT sum(montant_ht) FROM data"))
         self.assertIn("\n0.30", tools.Data(sql="SELECT 0.1 + 0.2"))
         for bad in ("DROP TABLE data", "SELECT 1; SELECT 2", "COPY data TO '/tmp/x'", "SELECT * FROM read_text('/etc/hosts')",
                     f"SELECT * FROM '{f}'", "SET lock_configuration=false"):
