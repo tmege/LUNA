@@ -286,7 +286,7 @@ def summary(name, result, ok):
     if not ok:
         return lines[0]
     if name == "Data":  # the exact figures are always shown, whatever the model says next
-        head = lines[1:] if lines[0] == "RESULT" else lines
+        head = lines[1:] if lines[0].startswith("RESULT") else lines
         rows = [l for l in head if not l.startswith("WARNING")]
         more = [f"… +{len(rows) - 25} lines"] if len(rows) > 25 else []
         return "\n     ".join(rows[:25] + more + ["⚠ " + l[8:] for l in head if l.startswith("WARNING")])
@@ -308,6 +308,8 @@ def summary(name, result, ok):
         return "\n     ".join(head + out[:8] + more)
     if "SYNTAX ERROR" in result:
         return "Saved, but with a syntax error: " + lines[1].split(": ", 1)[1]
+    if name == "PDF":
+        return "\n     ".join(l.replace(str(tools.HOME), "~").replace("WARNING", "⚠") for l in lines)
     if name in ("Write", "Edit") and "Previous version" in result:
         return "Updated (previous version kept in backups)"
     return lines[0].replace(str(tools.HOME), "~")
@@ -356,6 +358,7 @@ class App:
         self.typed = ""
         self.last_interrupt = 0.0
         self.verify = True
+        tools.suspicious = self.suspicious
 
     # ----- One turn -----
 
@@ -435,12 +438,13 @@ class App:
             say(f"  ⎿  Model error: {e}", "red")
         self.save()
 
+    def suspicious(self, text):
+        """After a calculation, lists the amounts that do not come from it."""
+        msgs = [m for m in self.agent.messages if m.get("content") != text]
+        return data.unverified(text, data.sources(msgs)) if any(m.get("tool_name") == "Data" for m in msgs) else []
+
     def check_figures(self, answer):
-        """After a calculation, reports the amounts that do not come from it."""
-        msgs = self.agent.messages[:-1]
-        if not any(m.get("tool_name") == "Data" for m in msgs):
-            return
-        unknown = data.unverified(answer, data.sources(msgs))
+        unknown = self.suspicious(answer)
         if unknown:
             say(f"  ⚠ Not found in any calculation or file, check before use: {' · '.join(unknown[:8])}", "bold red")
 

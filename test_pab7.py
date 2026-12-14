@@ -22,7 +22,7 @@ class Tests(unittest.TestCase):
         self.ask = mock.Mock(return_value="yes")
         for obj, name, val in ((tools, "BACKUPS", self.d / "backups"), (tools, "NOTES", self.d / "mem/notes.md"),
                                (agent, "SESSIONS", self.d / "sessions"), (tools, "ask", self.ask),
-                               (tools, "mode", "default"), (tools, "seen", {}), (tools, "changes", []), (tools, "allowed_commands", set())):
+                               (tools, "mode", "default"), (tools, "seen", {}), (tools, "changes", []), (data, "results", {}), (data, "last", 0), (tools, "allowed_commands", set())):
             m = mock.patch.object(obj, name, val)
             m.start()
             self.addCleanup(m.stop)
@@ -100,6 +100,9 @@ class Tests(unittest.TestCase):
         b = agent.Agent()
         b.resume(b.sessions()[0][0])
         self.assertEqual(a.messages[1:], b.messages[1:])
+        a.messages.append({"role": "tool", "content": "RESULT 7\nx\n1"})
+        a.save(), b.resume(a.file)
+        self.assertIn("RESULT 8", tools.Data(sql="SELECT 1"))
 
     def test_interface(self):
         self.assertEqual(main.split_blocks("a\n\nb"), ("a\n\n", "b"))
@@ -242,6 +245,33 @@ class Tests(unittest.TestCase):
         calls = [{"role": "assistant", "content": "", "tool_calls": [
             {"function": {"name": "Data", "arguments": {"sql": "SELECT 1275.50 / 1.20"}}}]}]
         self.assertEqual(data.unverified("÷ 1,20 = 1 275,50", data.sources(calls)), ["1 275,50"])
+
+    def test_export(self):
+        src = self.d / "a.csv"
+        src.write_text("nom;montant;jour\nLéa;1 234,50;05/01/2026\n=1+1;0,10;06/01/2026\n", encoding="utf-8")
+        sql = 'SELECT nom AS "Nom", montant AS "Montant HT", jour AS "Jour" FROM data'
+        for ext in ("csv", "xlsx"):
+            out = self.d / f"b.{ext}"
+            self.assertIn("SAVED 2 rows", tools.Data([src], sql, save_to=str(out)))
+            back = tools.Data([out], 'SELECT sum(montant_ht), max(jour) FROM data')  # read back
+            self.assertIn("1234.60 | 2026-01-06", back)
+        self.assertIn("'=1+1", (self.d / "b.csv").read_text(encoding="utf-8-sig"))
+        with self.assertRaises(tools.Refusal):
+            tools.Data([src], sql, save_to=str(src))
+        pdf = self.d / "r.pdf"
+        n = data.last - 3  # first export
+        with mock.patch.object(tools, "suspicious", lambda t: []):
+            tools.PDF(str(pdf), f"# Été 2026 ✅\n\nBonjour **Léa**\n\n{{{{result {n}}}}}\n\n- a\n  - b\n\n1. c\n\n> d\n\n```\ne\n```")
+        text = tools.Read(pdf)
+        self.assertIn("Été 2026", text)
+        self.assertIn("1 234,50", " ".join(text.replace("\u00a0", " ").split()))
+        with self.assertRaises(tools.Refusal):
+            tools.PDF(str(pdf), "{{result 99}}")
+        self.ask.return_value = "no"
+        with self.assertRaises(tools.Rejected):
+            tools.PDF(str(pdf), "autre")
+        self.assertEqual(tools.undo(), (pdf, True))
+        self.assertFalse(pdf.exists())
 
     def test_piped_input(self):
         a, b = socket.socketpair()

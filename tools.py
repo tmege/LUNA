@@ -17,6 +17,7 @@ import warnings
 from pathlib import Path
 
 import data
+import export
 
 BASE = Path(__file__).resolve().parent
 HOME = Path.home().resolve()
@@ -249,7 +250,7 @@ def Read(path, offset=1, limit=150, pages=""):
     return f"{p}: {len(lines)} lines in total, shown from line {offset}\n{body}"
 
 
-def Data(paths=(), sql="", sheet=""):
+def Data(paths=(), sql="", sheet="", save_to=""):
     files = [resolve(p) for p in ([paths] if isinstance(paths, (str, Path)) else paths)]
     for p in files:
         if not p.is_file():
@@ -258,10 +259,24 @@ def Data(paths=(), sql="", sheet=""):
             raise Refusal(f"{p.name}: only CSV, TSV and Excel files are supported.")
     if not files and not sql.strip():
         raise Refusal("Give at least one file, or a calculation in sql.")
+    if save_to:
+        target = resolve(save_to, writing=True)
+        if not sql.strip():
+            raise Refusal("save_to needs a query in sql.")
+        if target.suffix.lower() not in (".csv", ".xlsx"):
+            raise Refusal("save_to must end with .csv or .xlsx")
+        if target in files:
+            raise Refusal("Choose another name: the source file must not be replaced.")
     try:
-        return data.query(files, sql, sheet)
+        result = data.query(files, sql, sheet)
     except data.DataError as e:
         raise Refusal(str(e))
+    if save_to:
+        names, rows = data.results[data.last]
+        make = export.to_csv if target.suffix.lower() == ".csv" else export.to_xlsx
+        note = save_file(target, make(names, rows), result.split("\n", 1)[1])
+        result += f"\nSAVED {len(rows)} rows to {target}.{note}"
+    return result
 
 
 def walk(root):
@@ -354,6 +369,58 @@ def syntax_error(p, text):
     except (SyntaxError, ValueError) as e:
         return str(e)
     return None
+
+
+def suspicious(text):
+    """Replaced by the interface: amounts of a text that come from no calculation or file."""
+    return []
+
+
+def save_file(p, content, preview):
+    """Same rules as apply(), for files that are not text: preview, permission, backup, undo."""
+    global mode
+    if mode == "plan":
+        raise Refusal("Plan mode is on: do not change anything, present a plan instead.")
+    exists = p.exists()
+    if exists and not p.is_file():
+        raise Refusal("This path is a folder.")
+    stamp = p.stat().st_mtime_ns if exists else None
+    if mode != "accept edits":
+        title = f"Replace file {p}" if exists else f"Create file {p}"
+        if confirm("text", title, preview, f"Do you want to {'REPLACE' if exists else 'create'} {p.name}?",
+                   always="Yes, allow all edits during this session") == "always":
+            mode = "accept edits"
+    if (p.stat().st_mtime_ns if p.exists() else None) != stamp:
+        raise Refusal("The file changed in the meantime.")
+    dest = backup(p) if exists else None
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(content)
+    changes.append((p, dest, p.stat().st_mtime_ns))
+    return f" Previous version saved to {dest}" if dest else ""
+
+
+def PDF(path, markdown):
+    p = resolve(path, writing=True)
+    if p.suffix.lower() != ".pdf":
+        raise Refusal("The path must end with .pdf")
+
+    def table(m):
+        n = int(m[1])
+        if n not in data.results:
+            raise Refusal(f"Result {n} is not available. Run the calculation again with Data, then use its number.")
+        if len(data.results[n][1]) > 2000:
+            raise Refusal(f"Result {n} is too long for a PDF: aggregate it, or save it as xlsx.")
+        return "\n\n" + export.markdown_table(*data.results[n]) + "\n\n"
+    markdown = clean(markdown)
+    doubtful = suspicious(markdown)
+    full = re.sub(r"\{\{\s*result\s*(\d+)\s*\}\}", table, markdown)
+    try:
+        content, pages = export.to_pdf(full)
+    except Exception as e:  # layout errors of the library are of many kinds
+        raise Refusal(f"The PDF could not be laid out: {str(e)[:300]}")
+    warning = f"WARNING amounts found in no calculation or file: {' · '.join(doubtful[:8])}\n\n" if doubtful else ""
+    note = save_file(p, content, warning + full)
+    return f"Created {p} ({pages} page{'s' if pages > 1 else ''}).{note}" + (f"\n{warning.strip()}" if warning else "")
 
 
 def apply(p, old, new):
@@ -513,11 +580,17 @@ TOOLS = [
          "Without files, it is a calculator: SELECT 1280 * 0.20.", [],
          paths={"type": "array", "items": {"type": "string"}, "description": "CSV or Excel files"},
          sql="DuckDB SELECT. Example: SELECT client, sum(montant_ht) FROM data GROUP BY ALL ORDER BY 2 DESC",
-         sheet="Excel sheet of the first file (default: first one)"),
+         sheet="Excel sheet of the first file (default: first one)",
+         save_to="Only if the user wants a file: .csv or .xlsx path that receives the whole result. "
+                 "Use readable column names: AS \"Montant HT\""),
+    tool(PDF, "Creates a PDF document (report, letter, quote) from Markdown: headings, lists, tables, bold.",
+         ["path", "markdown"], path="Path ending with .pdf",
+         markdown="Full text. To insert the table of a Data result, write {{result N}} on its own line (N = number "
+                  "shown after RESULT): never copy its figures yourself."),
     tool(Search, "Finds an exact text (case-insensitive) in file contents or file names.", ["text"],
          text="Text to find", path="Folder or file to search in",
          target={"type": "string", "enum": ["content", "name"], "description": "Default: content"}),
-    tool(Write, "Creates a file or replaces all of its content.", ["path", "content"],
+    tool(Write, "Creates a text file or replaces all of its content. For CSV, Excel or PDF use Data or PDF.", ["path", "content"],
          path="File path", content="Full content"),
     tool(Edit, "Replaces one unique passage of a file you have read.", ["path", "old_text", "new_text"],
          path="File path", old_text="Exact passage to replace, without line numbers", new_text="New passage"),

@@ -302,9 +302,15 @@ def show(v):
     return " ".join(str(v).split())[:80]
 
 
+results = {}  # results of the session, reusable in documents: number -> (column names, rows)
+last = 0  # number of the last result; never reused, even in a resumed conversation
+MAX_EXPORT = 100_000
+
+
 def query(paths, sql="", sheet=""):
     """Runs one SELECT on the files, as tables data, data2, data3…"""
     import duckdb
+    global last
     con = duckdb.connect(config={"python_enable_replacements": "false"})
     try:
         con.execute("SET autoinstall_known_extensions=false; SET autoload_known_extensions=false; "
@@ -332,16 +338,20 @@ def query(paths, sql="", sheet=""):
         try:
             cursor = con.execute(statements[0])
             names = [d[0] for d in cursor.description]
-            rows = cursor.fetchmany(MAX_ROWS + 1)
+            rows = cursor.fetchmany(MAX_EXPORT + 1)
         except duckdb.InterruptException:
             raise DataError("Query stopped after 30 s.")
         except duckdb.Error as e:
             raise DataError(f"SQL error: {str(e)[:600]}" + ("\n" + "\n".join(described) if described else ""))
         finally:
             timer.cancel()
-        more = f"\n… more than {MAX_ROWS} rows: aggregate or add LIMIT" if len(rows) > MAX_ROWS else ""
+        if len(rows) > MAX_EXPORT:
+            raise DataError(f"Result too large (over {MAX_EXPORT} rows): filter or aggregate.")
+        last += 1
+        results[last] = names, rows
+        more = f"\n… {len(rows)} rows in total, {MAX_ROWS} shown" if len(rows) > MAX_ROWS else ""
         table = "\n".join(" | ".join(r) for r in [names] + [[show(v) for v in r] for r in rows[:MAX_ROWS]])
-        return "RESULT\n" + table + more + alert
+        return f"RESULT {last}\n" + table + more + alert
     finally:
         con.close()
 

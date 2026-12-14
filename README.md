@@ -74,6 +74,13 @@ Le modèle choisit le calcul ; c'est [DuckDB](https://duckdb.org) qui le fait, a
 
 Le calcul est exact, mais le modèle peut choisir le **mauvais calcul** : mauvaise colonne, filtre oublié, TVA arrondie au total et non par facture. Ce n'est pas un logiciel de comptabilité certifié : fais valider les déclarations et le bilan. Dans un Excel, les formules sont lues avec leur dernière valeur enregistrée.
 
+## Créer des fichiers
+
+- **CSV et Excel** : « Mets le CA par client dans ca.xlsx ». Le résultat du calcul va directement dans le fichier, sans recopie par le modèle. Les CSV sont prévus pour un Excel français (points-virgules, virgules décimales).
+- **PDF** : « Fais-en un rapport PDF avec une introduction et ce tableau ». Les tableaux viennent directement des calculs ; **le texte autour est écrit par le modèle et doit être relu** (il a par exemple écrit « un tiers » pour 38 %).
+
+Un aperçu s'affiche avant chaque création, et `/undo` l'annule. Un fichier remplacé est d'abord copié dans `backups/`. Les factures ne sont pas prises en charge : ni numérotation, ni mentions légales, ni facturation électronique.
+
 ## Limites de la protection
 
 - Les secrets sont reconnus à leur **nom ou emplacement** (`.env`, `.ssh`, `*.pem`, « password »…). Un mot de passe dans un fichier au nom banal n'est pas détecté.
@@ -85,7 +92,7 @@ Le calcul est exact, mais le modèle peut choisir le **mauvais calcul** : mauvai
 
 | | |
 |---|---|
-| `main.py`, `agent.py`, `tools.py`, `data.py`, `verify.py` | interface, dialogue avec le modèle, outils et protections, calculs, tests automatiques |
+| `main.py`, `agent.py`, `tools.py`, `data.py`, `export.py`, `verify.py` | interface, dialogue avec le modèle, outils et protections, calculs, création de fichiers, tests automatiques |
 | `prompt.md` | les consignes de l'assistant |
 | `config.json` | modèle et réglages |
 | `memory/`, `backups/` | notes, conversations et sauvegardes ; jamais versionnés |

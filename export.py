@@ -1,0 +1,236 @@
+"""Creates CSV, Excel and PDF files."""
+import csv
+import datetime
+import io
+import re
+from decimal import Decimal
+from xml.sax.saxutils import escape
+
+FONTS = "/System/Library/Fonts/Supplemental/"
+ACCENT = "#1f4e79"
+
+
+def french(v, places=None):
+    """1234.5 -> '1 234,50' (with non-breaking spaces)."""
+    if places is None:
+        places = max(2, -v.normalize().as_tuple().exponent) if isinstance(v, Decimal) and v != v.to_integral() else \
+            0 if v == int(v) else 2
+    return f"{v:,.{places}f}".replace(",", " ").replace(".", ",")
+
+
+def column_places(rows, i):
+    """Decimals shown for a whole column: None when it holds no numbers."""
+    numbers = [r[i] for r in rows if isinstance(r[i], (int, float, Decimal)) and not isinstance(r[i], bool)]
+    if not numbers:
+        return None
+    if all(v == int(v) for v in numbers) and not any(isinstance(v, Decimal) and v.as_tuple().exponent < 0 for v in numbers):
+        return 0
+    exact = [-v.normalize().as_tuple().exponent for v in numbers if isinstance(v, Decimal)]
+    return min(6, max([2, *exact]))
+
+
+def to_csv(names, rows):
+    """For French spreadsheets: semicolons, decimal commas, accents recognized."""
+    def cell(v):
+        if v is None:
+            return ""
+        if isinstance(v, float):
+            return f"{v:.6f}".rstrip("0").rstrip(".").replace(".", ",")
+        if isinstance(v, Decimal):
+            return f"{v:f}".replace(".", ",")
+        if isinstance(v, datetime.date):
+            return v.strftime("%d/%m/%Y")
+        text = str(v)
+        return "'" + text if text[:1] in "=@" and text else text  # never run as a formula by a spreadsheet
+    out = io.StringIO(newline="")
+    w = csv.writer(out, delimiter=";")
+    w.writerow([cell(n) for n in names])
+    w.writerows([cell(v) for v in r] for r in rows)
+    return out.getvalue().encode("utf-8-sig")
+
+
+def to_xlsx(names, rows):
+    import xlsxwriter
+    out = io.BytesIO()
+    book = xlsxwriter.Workbook(out, {"in_memory": True})
+    sheet = book.add_worksheet("Résultat")
+    head = book.add_format({"bold": True, "bg_color": "#DCE6F1", "bottom": 1})
+    for i, name in enumerate(names):
+        sheet.write_string(0, i, str(name), head)
+        places = column_places(rows, i)
+        number = book.add_format({"num_format": "0" if not places else "#,##0." + "0" * places})
+        date = book.add_format({"num_format": "dd/mm/yyyy"})
+        width = len(str(name))
+        for n, r in enumerate(rows, 1):
+            v = r[i]
+            if v is None:
+                continue
+            if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool):
+                sheet.write_number(n, i, v, number)
+                width = max(width, len(french(v, places or 0)))
+            elif isinstance(v, datetime.date):
+                sheet.write_datetime(n, i, v if isinstance(v, datetime.datetime)
+                                     else datetime.datetime(v.year, v.month, v.day), date)
+                width = max(width, 10)
+            else:
+                sheet.write_string(n, i, str(v))
+                width = max(width, len(str(v)))
+        sheet.set_column(i, i, min(60, width + 3))
+    sheet.freeze_panes(1, 0)
+    if rows:
+        sheet.autofilter(0, 0, len(rows), len(names) - 1)
+    book.close()
+    return out.getvalue()
+
+
+def markdown_table(names, rows):
+    """A calculation result as a Markdown table, with French numbers."""
+    places = [column_places(rows, i) for i in range(len(names))]
+
+    def cell(v, p):
+        if v is None:
+            return ""
+        if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool):
+            return french(v, p)
+        if isinstance(v, datetime.date):
+            return v.strftime("%d/%m/%Y")
+        return re.sub(r"([\\|*_`\[\]<>])", r"\\\1", " ".join(str(v).split()))
+    lines = ["| " + " | ".join(cell(str(n), None) for n in names) + " |",
+             "|" + "|".join("---" if p is None else "---:" for p in places) + "|"]
+    return "\n".join(lines + ["| " + " | ".join(cell(v, p) for v, p in zip(r, places)) + " |" for r in rows])
+
+
+def to_pdf(markdown):
+    """Lays out Markdown on A4 pages. Returns (bytes, number of pages)."""
+    from markdown_it import MarkdownIt
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.platypus import (CondPageBreak, HRFlowable, ListFlowable, ListItem, Paragraph, Preformatted,
+                                    SimpleDocTemplate, Spacer, Table, TableStyle)
+    if "Text" not in pdfmetrics.getRegisteredFontNames():
+        for name, file in (("Text", "Arial"), ("Text-B", "Arial Bold"), ("Text-I", "Arial Italic"),
+                           ("Text-BI", "Arial Bold Italic"), ("Code", "Courier New")):
+            pdfmetrics.registerFont(TTFont(name, f"{FONTS}{file}.ttf"))
+        pdfmetrics.registerFontFamily("Text", normal="Text", bold="Text-B", italic="Text-I", boldItalic="Text-BI")
+    glyphs = pdfmetrics.getFont("Text").face.charToGlyph
+    markdown = markdown.replace(" ", " ").replace("‑", "-")
+    markdown = "".join(c for c in markdown if c in "\n\t" or ord(c) in glyphs)  # e.g. emojis
+
+    body = ParagraphStyle("body", fontName="Text", fontSize=10.5, leading=15, spaceAfter=7)
+    cell = ParagraphStyle("cell", parent=body, fontSize=9.5, leading=12.5, spaceAfter=0)
+    quote = ParagraphStyle("quote", parent=body, leftIndent=12, textColor=colors.HexColor("#555555"))
+    code = ParagraphStyle("code", fontName="Code", fontSize=8.5, leading=11, backColor=colors.HexColor("#f4f4f4"),
+                          borderPadding=5, spaceBefore=6, spaceAfter=10)
+    heads = {n: ParagraphStyle(f"h{n}", parent=body, fontName="Text-B", fontSize=s, leading=s * 1.3,
+                               textColor=colors.HexColor(ACCENT), spaceBefore=b, spaceAfter=a)
+             for n, s, b, a in ((1, 19, 0, 10), (2, 14, 12, 6), (3, 11.5, 9, 4))}
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm, topMargin=20 * mm,
+                            bottomMargin=20 * mm, title="Document", author="")
+
+    def inline(token):
+        out = []
+        for t in token.children or []:
+            if t.type in ("text", "html_inline", "image"):
+                out.append(escape(t.content))
+            elif t.type in ("softbreak", "hardbreak"):
+                out.append("<br/>")
+            elif t.type == "code_inline":
+                out.append(f'<font name="Code">{escape(t.content)}</font>')
+            elif t.type in ("strong_open", "em_open", "s_open", "strong_close", "em_close", "s_close"):
+                tag = {"strong": "b", "em": "i", "s": "strike"}[t.type.split("_")[0]]
+                out.append(f"<{'/' if t.type.endswith('close') else ''}{tag}>")
+        return "".join(out)
+
+    def table(tokens):
+        rows, styles = [], []
+        for t in tokens:
+            if t.type == "tr_open":
+                rows.append([])
+            elif t.type in ("th_open", "td_open"):
+                align = {"right": TA_RIGHT, "center": TA_CENTER}.get(str(t.attrGet("style") or "").split(":")[-1], 0)
+                style = ParagraphStyle("c", parent=cell, alignment=align, fontName="Text-B" if t.type == "th_open" else "Text")
+            elif t.type == "inline":
+                rows[-1].append((inline(t), style, t.content))
+        n = len(rows[0])
+        widths = [max(pdfmetrics.stringWidth(r[i][2], "Text-B", 9.5) for r in rows) + 14 for i in range(n)]
+        if sum(widths) > doc.width:  # share the page: short columns keep their size
+            fair = doc.width / n
+            small = sum(w for w in widths if w <= fair)
+            big = sum(w for w in widths if w > fair)
+            widths = [w if w <= fair else w * (doc.width - small) / big for w in widths]
+        else:
+            widths = [w * min(doc.width / sum(widths), 1.6) for w in widths]
+        styles = [("LINEBELOW", (0, 0), (-1, 0), 0.8, colors.HexColor(ACCENT)), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                  ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eaf0f6")),
+                  ("LINEBELOW", (0, 1), (-1, -1), 0.3, colors.HexColor("#cccccc")),
+                  ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]
+        return Table([[Paragraph(h, s) for h, s, _ in r] for r in rows], widths, repeatRows=1, hAlign="LEFT",
+                     style=TableStyle(styles), spaceBefore=4, spaceAfter=10)
+
+    def end(tokens, i):
+        """Index of the token that closes tokens[i]."""
+        return next(j for j in range(i + 1, len(tokens)) if tokens[j].level == tokens[i].level
+                    and tokens[j].type == tokens[i].type.replace("_open", "_close"))
+
+    def build(tokens, style=body):
+        out, i = [], 0
+        while i < len(tokens):
+            t = tokens[i]
+            if t.type == "heading_open":
+                text = inline(tokens[i + 1])
+                if t.tag == "h1" and doc.title == "Document":
+                    doc.title = tokens[i + 1].content
+                out += [CondPageBreak(35 * mm), Paragraph(text, heads[min(3, int(t.tag[1]))])]
+                i += 2
+            elif t.type == "paragraph_open":
+                out.append(Paragraph(inline(tokens[i + 1]), style))
+                i += 2
+            elif t.type in ("bullet_list_open", "ordered_list_open"):
+                last, items, j = end(tokens, i), [], i + 1
+                while j < last:
+                    k = end(tokens, j)
+                    tight = ParagraphStyle("item", parent=style, spaceAfter=3)
+                    items.append(ListItem(build(tokens[j + 1:k], tight) or [Spacer(1, 1)]))
+                    j = k + 1
+                ordered = t.type.startswith("ordered")
+                out.append(ListFlowable(items, bulletType="1" if ordered else "bullet", leftIndent=16,
+                                        bulletFontName="Text", bulletFontSize=10.5 if ordered else 12,
+                                        bulletFormat="%s." if ordered else None,
+                                        start=int(t.attrGet("start") or 1) if ordered else "•"))
+                out.append(Spacer(1, 5))
+                i = last
+            elif t.type == "table_open":
+                last = end(tokens, i)
+                out.append(table(tokens[i + 1:last]))
+                i = last
+            elif t.type == "blockquote_open":
+                last = end(tokens, i)
+                out += build(tokens[i + 1:last], quote)
+                i = last
+            elif t.type in ("fence", "code_block"):
+                lines = [l[k:k + 92] for l in t.content.rstrip().expandtabs(4).split("\n") for k in range(0, max(1, len(l)), 92)]
+                out.append(Preformatted("\n".join(lines), code))
+            elif t.type == "hr":
+                out.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#bbbbbb"), spaceBefore=6,
+                                      spaceAfter=10))
+            elif t.type == "html_block":
+                out.append(Paragraph(escape(t.content), style))
+            i += 1
+        return out
+
+    def footer(canvas, d):
+        canvas.saveState()
+        canvas.setFont("Text", 8)
+        canvas.setFillColor(colors.HexColor("#888888"))
+        canvas.drawRightString(A4[0] - 20 * mm, 11 * mm, f"Page {d.page}")
+        canvas.restoreState()
+
+    story = build(MarkdownIt("commonmark").enable(["table", "strikethrough"]).parse(markdown))
+    doc.build(story or [Spacer(1, 1)], onFirstPage=footer, onLaterPages=footer)
+    return buffer.getvalue(), doc.page

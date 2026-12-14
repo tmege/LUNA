@@ -3,12 +3,14 @@ import datetime
 import http.client
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
 import threading
 import time
 
+import data
 import tools
 
 HOST, PORT = "127.0.0.1", 11434
@@ -25,6 +27,7 @@ ABILITIES = """
 - Historique : chaque conversation est enregistrée ; l'utilisateur la reprend avec `pab7 --continue` ou `/resume`.
 - Lire des fichiers texte, des PDF (même scannés) et voir des images (captures, photos, schémas).
 - Calculer au centime près sur des fichiers CSV et Excel (outil Data).
+- Créer des fichiers CSV et Excel à partir d'un calcul (Data, save_to) et des documents PDF (PDF).
 - Chercher, créer et modifier des fichiers texte ; exécuter des commandes zsh, donc aussi du code (Python, tests…), après son accord.
 - Vérification : après une modification de code, les tests du projet sont lancés d'office (`/verify`) et tu reçois les erreurs. L'utilisateur peut annuler ta dernière modification avec `/undo`.
 - Réflexion approfondie (`/think`), mode plan (shift+tab), résumé de conversation (`/compact`), consignes par dossier (fichier PAB7.md, `/init`).
@@ -290,4 +293,6 @@ class Agent:
     def resume(self, path):
         self.messages = [system_message()] + json.loads(path.read_text(encoding="utf-8"))["messages"]
         self.file = path
+        numbers = [int(n) for m in self.messages for n in re.findall(r"^RESULT (\d+)$", m["content"], re.M)]
+        data.last = max([data.last, *numbers])
         tools.seen.clear()
