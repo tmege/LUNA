@@ -1016,6 +1016,9 @@ def main():
         sys.exit(f"luna: {e}")
     except KeyboardInterrupt:
         sys.exit(130)
+    except BrokenPipeError:  # luna -p "…" | head
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(0)
     tools.ask = ask
     tools.running = running
     tools.show_command = lambda c: say("  " + c) if len(c) > 100 or "\n" in c else None
