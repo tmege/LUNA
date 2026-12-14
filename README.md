@@ -42,7 +42,7 @@ ln -s "$PWD/bin/pab7" ~/.local/bin/pab7
 | `/verify` | tests automatiques : `on`, `off`, ou la commande à utiliser pour ce dossier |
 | `/init` | créer un `PAB7.md`, des consignes propres au dossier |
 | `/exit` | quitter |
-| `@fichier` | joindre un fichier, une image ou un PDF ; on peut aussi glisser une image ou un PDF dans la fenêtre |
+| `@fichier` | joindre un fichier ; on peut aussi glisser une image, un PDF, un CSV ou un Excel dans la fenêtre |
 | `!commande` | lancer une commande toi-même ; sa sortie rejoint la conversation |
 | Échap | interrompre |
 | Maj+Tab | changer de mode : normal, modifications acceptées d'office, plan (ne change rien) |
@@ -52,7 +52,7 @@ ln -s "$PWD/bin/pab7" ~/.local/bin/pab7
 
 | Action | Accord demandé |
 |---|---|
-| Lister, lire et chercher dans le dossier personnel | non |
+| Lister, lire, chercher et calculer dans le dossier personnel | non |
 | Lire hors du dossier personnel | oui |
 | Créer ou modifier un fichier | oui, avec le diff ; l'ancienne version va dans `backups/` |
 | Exécuter une commande | oui ; toujours, si elle est repérée comme risquée |
@@ -64,7 +64,15 @@ Après une modification de code, PAB7 cherche les tests du projet (npm, pytest, 
 
 ## Comptabilité et calculs
 
-Ne te fie pas à un total sans le contrôler. Lors d'un essai sur 300 ventes, PAB7 a annoncé comme exact un total faux de 153,94 € : sa commande ignorait les centimes, écrits avec une virgule. Les fichiers Excel ne sont pas lus directement.
+Demande simplement : « Quel est le total HT par client dans ventes.csv ? », « Quelles factures de factures.xlsx ne sont pas dans banque.csv ? ». On peut aussi glisser un fichier CSV ou Excel dans la fenêtre.
+
+Le modèle choisit le calcul ; c'est [DuckDB](https://duckdb.org) qui le fait, au centime près. Les fichiers Excel sont lus par [Calamine](https://github.com/dimastbk/python-calamine). Les deux sont sous licence MIT et tournent en local. Les fichiers ne sont jamais modifiés.
+
+- **Alertes ⚠** : montants illisibles (ignorés dans le calcul), doublons, unités mélangées, lignes « Total » qui seraient comptées deux fois. Lis-les toujours.
+- **Résultat brut** : il s'affiche sous `Data(…)`. En cas de différence avec la phrase du modèle, c'est lui qui compte.
+- **Alerte rouge** : un montant de la réponse ne vient d'aucun calcul ni fichier.
+
+Le calcul est exact, mais le modèle peut choisir le **mauvais calcul** : mauvaise colonne, filtre oublié, TVA arrondie au total et non par facture. Ce n'est pas un logiciel de comptabilité certifié : fais valider les déclarations et le bilan. Dans un Excel, les formules sont lues avec leur dernière valeur enregistrée.
 
 ## Limites de la protection
 
@@ -77,7 +85,7 @@ Ne te fie pas à un total sans le contrôler. Lors d'un essai sur 300 ventes, PA
 
 | | |
 |---|---|
-| `main.py`, `agent.py`, `tools.py`, `verify.py` | interface, dialogue avec le modèle, outils et protections, tests automatiques |
+| `main.py`, `agent.py`, `tools.py`, `data.py`, `verify.py` | interface, dialogue avec le modèle, outils et protections, calculs, tests automatiques |
 | `prompt.md` | les consignes de l'assistant |
 | `config.json` | modèle et réglages |
 | `memory/`, `backups/` | notes, conversations et sauvegardes ; jamais versionnés |

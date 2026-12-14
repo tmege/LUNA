@@ -4,10 +4,12 @@ import shutil
 import socket
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
 import agent
+import data
 import main
 import tools
 import verify
@@ -196,6 +198,48 @@ class Tests(unittest.TestCase):
         self.assertEqual(f.read_text(), "good")
         self.assertIn("passent", app.agent.messages[-2]["content"])
         self.assertIsNone(next(answers, None))
+
+    def test_numbers(self):
+        def read(*texts):
+            return data.convert(list(texts), range(len(texts)), "c")
+        D = Decimal
+        self.assertEqual(read("1 234,56 €", "-12,5", "(3,00)", "4,10-", "7")[1],
+                         [D("1234.56"), D("-12.5"), D("-3.00"), D("-4.10"), D("7")])
+        self.assertEqual(read("1\u202f234,56", "1.234,56", "10,00")[1], [D("1234.56"), D("1234.56"), D("10")])
+        self.assertEqual(read("1,234.56", "12.50")[1], [D("1234.56"), D("12.50")])
+        self.assertTrue(read("1.234", "5.678")[3])  # ambiguous
+        self.assertEqual(read("01230", "75001")[0], "VARCHAR")
+        self.assertIn("unreadable", read("1,00", "2,00", "3,00", "4,00", "5,00", "n/a")[3][0])
+        self.assertIn("several units", read("1 €", "2 $")[3][0])
+        self.assertEqual(str(read("05/12/2026", "31/01/2026")[1][0]), "2026-12-05")
+
+    def test_data(self):
+        f = self.d / "ventes.csv"
+        f.write_bytes("Ventes 2026\n\nDate;Client;Catégorie;Montant HT\n05/01/2026;Léa;Table;1 234,56 €\n"
+                      "06/01/2026;Léa;Chaise;0,10\n07/02/2026;Max;Table;0,20\n07/02/2026;Max;Table;0,20\n"
+                      ";Total;;1 235,06\n".encode("cp1252"))
+        info = tools.Data([f])
+        self.assertIn("montant_ht (number", info)
+        self.assertIn("line(s) 8 look like totals", info)
+        self.assertIn("1 exact duplicate", info)
+        r = tools.Data([f], "SELECT sum(montant_ht) FROM data WHERE _line NOT IN (8)")
+        self.assertIn("\n1235.06\n", r)
+        self.assertIn("\n0.30", tools.Data(sql="SELECT 0.1 + 0.2"))
+        for bad in ("DROP TABLE data", "SELECT 1; SELECT 2", "COPY data TO '/tmp/x'", "SELECT * FROM read_text('/etc/hosts')",
+                    f"SELECT * FROM '{f}'", "SET lock_configuration=false"):
+            with self.assertRaises(tools.Refusal, msg=bad):
+                tools.Data([f], bad)
+        (self.d / "secret.csv").write_text("a;b\n1;2\n")
+        with self.assertRaises(tools.Refusal):
+            tools.Data([self.d / "secret.csv"])
+
+    def test_unverified(self):
+        known = ["RESULT\nt\n137046.94\n42620.46", "taux 20%"]
+        self.assertEqual(data.unverified("Total : 137 046,94 € en 2026, dont 42 620 € le 05/12/2026 (20 %)", known), [])
+        self.assertEqual(data.unverified("Total : 136 893,00 €", known), ["136 893,00"])
+        calls = [{"role": "assistant", "content": "", "tool_calls": [
+            {"function": {"name": "Data", "arguments": {"sql": "SELECT 1275.50 / 1.20"}}}]}]
+        self.assertEqual(data.unverified("÷ 1,20 = 1 275,50", data.sources(calls)), ["1 275,50"])
 
     def test_piped_input(self):
         a, b = socket.socketpair()

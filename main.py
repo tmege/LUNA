@@ -34,6 +34,7 @@ from rich.table import Table
 from rich.text import Text
 
 import agent as core
+import data
 import tools
 import verify
 from tools import clean
@@ -275,7 +276,7 @@ def running(stop):
 def describe(name, args):
     if not isinstance(args, dict):
         return name
-    main = args.get("command") or args.get("text") or args.get("path") or args.get("note") or ""
+    main = args.get("sql") or args.get("command") or args.get("text") or args.get("path") or args.get("note") or ", ".join(map(str, args.get("paths") or []))
     main = " ".join(clean(str(main)).split())
     return f"{name}({main[:100]}{'…' if len(main) > 100 else ''})"
 
@@ -284,6 +285,11 @@ def summary(name, result, ok):
     lines = clean(result).splitlines()
     if not ok:
         return lines[0]
+    if name == "Data":  # the exact figures are always shown, whatever the model says next
+        head = lines[1:] if lines[0] == "RESULT" else lines
+        rows = [l for l in head if not l.startswith("WARNING")]
+        more = [f"… +{len(rows) - 25} lines"] if len(rows) > 25 else []
+        return "\n     ".join(rows[:25] + more + ["⚠ " + l[8:] for l in head if l.startswith("WARNING")])
     if name == "Read" and ": image " in lines[0]:
         return "Read image" + lines[0].rsplit(": image", 1)[1].removesuffix(", attached.")
     if name == "Read" and ": PDF, " in lines[0]:
@@ -313,7 +319,7 @@ def mentioned(line):
     found = re.findall(rf"(?:^|[ \t\n])@({word})", line)
     for quoted, bare in re.findall(rf"(?:^|[ \t\n])(?:'([^'\n]+)'|((?:/|~/){word}))", line):
         path = quoted or bare
-        if Path(path).suffix.lower() in tools.IMAGES | {".pdf"}:
+        if Path(path).suffix.lower() in tools.IMAGES | data.FILES | {".pdf"}:
             found.append(path)
     for path in dict.fromkeys(found):
         for candidate in (path, re.sub(r"\\(.)", r"\1", path), path.rstrip(".,;:!?)")):
@@ -326,9 +332,9 @@ def attach(line):
     """Adds the content of the files mentioned in a message. Returns (text, images)."""
     extra, images = "", []
     for path in mentioned(line):
-        kind = "LS" if path.is_dir() else "Read"
+        kind = "LS" if path.is_dir() else "Data" if path.suffix.lower() in data.FILES else "Read"
         try:
-            result, ok = tools.call(kind, {"path": str(path)})
+            result, ok = tools.call(kind, {"paths": [str(path)]} if kind == "Data" else {"path": str(path)})
         except tools.Rejected as e:
             result, ok = str(e), False
         note = f"  ⎿  {short(path)}: {summary(kind, result, ok)}"
@@ -400,6 +406,7 @@ class App:
                 if not msg.get("tool_calls"):
                     if not msg["content"].strip():
                         say("  ⎿  (empty answer, try rephrasing)")
+                    self.check_figures(msg["content"])
                     report = self.check(tools.changes[edits:], fixes)
                     if not report:
                         break
@@ -427,6 +434,15 @@ class App:
             ag.close_turn()
             say(f"  ⎿  Model error: {e}", "red")
         self.save()
+
+    def check_figures(self, answer):
+        """After a calculation, reports the amounts that do not come from it."""
+        msgs = self.agent.messages[:-1]
+        if not any(m.get("tool_name") == "Data" for m in msgs):
+            return
+        unknown = data.unverified(answer, data.sources(msgs))
+        if unknown:
+            say(f"  ⚠ Not found in any calculation or file, check before use: {' · '.join(unknown[:8])}", "bold red")
 
     def check(self, edits, fixes):
         """Runs the project's tests after code edits. Returns what the model must fix, or None."""
@@ -741,6 +757,9 @@ def headless(request):
         if piece["content"]:
             print()
         if not piece.get("tool_calls"):
+            if any(m.get("tool_name") == "Data" for m in ag.messages):
+                if unknown := data.unverified(piece["content"], data.sources(ag.messages[:-1])):
+                    print(f"WARNING: not found in any calculation or file: {' · '.join(unknown)}", file=sys.stderr)
             return 0
         for c in piece["tool_calls"]:
             name, args = c["function"]["name"], c["function"].get("arguments") or {}
@@ -750,6 +769,8 @@ def headless(request):
             except tools.Rejected:
                 result = ("ERROR: edits and commands are not allowed in one-shot mode (pab7 -p). "
                           "Tell the user to open pab7 without -p to do this.")
+            if name == "Data":
+                print("  " + summary(name, result, True), file=sys.stderr)
             ag.messages.append(core.message("tool", result, getattr(result, "images", ()), tool_name=name))
     return 1
 

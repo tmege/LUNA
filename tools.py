@@ -16,6 +16,8 @@ import unicodedata
 import warnings
 from pathlib import Path
 
+import data
+
 BASE = Path(__file__).resolve().parent
 HOME = Path.home().resolve()
 NOTES = BASE / "memory" / "notes.md"
@@ -238,11 +240,28 @@ def Read(path, offset=1, limit=150, pages=""):
         return read_image(p)
     if p.is_file() and p.suffix.lower() == ".pdf":
         return read_pdf(p, pages)
+    if p.suffix.lower() in data.EXCEL:
+        raise Refusal("This is a spreadsheet: use the Data tool.")
     lines = load_text(p).splitlines()
     offset, limit = max(1, int(offset)), max(1, min(int(limit), 400))
     seen[p] = p.stat().st_mtime_ns
     body = "\n".join(f"{offset + i}\t{l}" for i, l in enumerate(lines[offset - 1:offset - 1 + limit]))
     return f"{p}: {len(lines)} lines in total, shown from line {offset}\n{body}"
+
+
+def Data(paths=(), sql="", sheet=""):
+    files = [resolve(p) for p in ([paths] if isinstance(paths, (str, Path)) else paths)]
+    for p in files:
+        if not p.is_file():
+            raise Refusal(f"File not found: {p}")
+        if p.suffix.lower() not in data.FILES:
+            raise Refusal(f"{p.name}: only CSV, TSV and Excel files are supported.")
+    if not files and not sql.strip():
+        raise Refusal("Give at least one file, or a calculation in sql.")
+    try:
+        return data.query(files, sql, sheet)
+    except data.DataError as e:
+        raise Refusal(str(e))
 
 
 def walk(root):
@@ -488,6 +507,13 @@ TOOLS = [
          offset={"type": "integer", "description": "First line (default 1)"},
          limit={"type": "integer", "description": "Number of lines (default 150, max 400)"},
          pages="PDF only: '2' or '3-5'"),
+    tool(Data, "Exact calculations (DuckDB). Use it for EVERY total, average, VAT, comparison or amount, never Bash, "
+         "Python or mental arithmetic. First call without sql: shows columns, types and warnings. Then with sql: one "
+         "SELECT on tables data, data2… (one per file). French amounts and dates are already converted. "
+         "Without files, it is a calculator: SELECT 1280 * 0.20.", [],
+         paths={"type": "array", "items": {"type": "string"}, "description": "CSV or Excel files"},
+         sql="DuckDB SELECT. Example: SELECT client, sum(montant_ht) FROM data GROUP BY ALL ORDER BY 2 DESC",
+         sheet="Excel sheet of the first file (default: first one)"),
     tool(Search, "Finds an exact text (case-insensitive) in file contents or file names.", ["text"],
          text="Text to find", path="Folder or file to search in",
          target={"type": "string", "enum": ["content", "name"], "description": "Default: content"}),
