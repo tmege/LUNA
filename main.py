@@ -500,7 +500,7 @@ class App:
         if code == 0:
             say("  ⎿  Tests passed" + (f": {lines[-1][:100]}" if lines else ""), "green")
             self.agent.messages += [core.message("user", "[Automatic check] The tests pass."),
-                                    core.message("assistant", "Bien.")]
+                                    core.message("assistant", "Good.")]
             return None
         if code in (126, 127) or "No module named pytest" in out:
             say("  ⎿  Could not run the tests: " + (lines[-1][:200] if lines else "command not found"), "red")
@@ -619,7 +619,7 @@ class App:
         watcher = threading.Thread(target=watch, daemon=True)
         watcher.start()
         self.turn(f"{request}{DICTATED}. Current time, reliable: {time.strftime('%H:%M')}. The transcription may "
-                  "contain mistakes. Your answer will be read out loud, in the language of the message: short sentences, "
+                  f"contain mistakes. Your answer will be read out loud, in {voice.NAMES[self.mouth.lang]}: short sentences, "
                   "no list, table or formatting. One to three sentences are enough, unless asked for a story, a recipe "
                   "or details.]")
         with Keys(self.mouth.stop):
@@ -720,16 +720,18 @@ class App:
             current = core.CONFIG["model"]
             i = menu(names, names.index(current) if current in names else 0)
             if i is not None and names[i] != current:
+                core.unload(current)  # two models rarely fit in memory
                 core.CONFIG["model"] = names[i]
                 tools.vision = core.can_see()
+                ag.messages[0] = core.system_message()  # it states the name of the model
                 ag.ready.clear()
             say(f"  ⎿  Model: {core.CONFIG['model']} (to keep it, set \"model\" in config.local.json)")
         elif name == "/resume":
             found = ag.sessions()[:9]
             if not found:
                 return say("No past conversation in this folder.")
-            i = menu([f"{p.stem[6:8]}/{p.stem[4:6]} {p.stem[9:11]}:{p.stem[11:13]}  "
-                      + " ".join(q.split())[:60] for p, q in found])
+            i = menu([f"{p.stem[:4]}-{p.stem[4:6]}-{p.stem[6:8]} {p.stem[9:11]}:{p.stem[11:13]}  "
+                      + " ".join(q.split(DICTATED)[0].split())[:60] for p, q in found])
             if i is not None:
                 self.resume(found[i][0])
         elif name == "/compact":
@@ -779,7 +781,7 @@ class App:
         say("  ⎿  " + "\n     ".join((clean(out).rstrip() or "(no output)").splitlines()), "" if code == 0 else "red")
         self.agent.messages += [
             {"role": "user", "content": f"I ran: {command}\nExit code {code}\n{out[:tools.MAX_OUTPUT]}"},
-            {"role": "assistant", "content": "Vu."}]
+            {"role": "assistant", "content": "Noted."}]
 
     # ----- Input -----
 
@@ -881,6 +883,8 @@ class App:
                     self.turn(*attach(line))
             except EOFError:
                 return
+            except (OSError, ValueError, core.ModelError, core.http.client.HTTPException) as e:
+                say(f"  ⎿  {e or type(e).__name__}", "red")
             console.print()
 
 
@@ -989,6 +993,8 @@ def main():
         core.load_config()
         try:
             return voice.setup(core.CONFIG["voices"])
+        except voice.VoiceError as e:
+            sys.exit(f"luna: {e}")
         except ImportError:
             sys.exit("luna: the voice packages are missing. Run install.sh again")
     request = " ".join(args.prompt)

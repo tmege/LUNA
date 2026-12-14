@@ -25,7 +25,9 @@ If something is interrupted or fails, paste the same line: the installation resu
 | Memory of the Mac | Model installed | Download |
 |---|---|---|
 | 32 GB or more | `qwen3.8:27b` | 18 GB |
-| 16 to 31 GB | `qwen3.5:9b`, lighter, makes more mistakes | 7 GB |
+| 16 to 31 GB | `qwen3.5:9b`, lighter | 8 GB |
+
+**The light model is for conversation, writing and simple tasks, not for accounting**: in our tests it got 14 of 20 accounting questions right, while the large one got 10 of 10. It sometimes answers in the wrong language. Its memory use was measured (8 to 9 GB), but it has not been tried on an actual 16 GB Mac.
 
 What the script installs: Homebrew, [Ollama](https://ollama.com) and [uv](https://docs.astral.sh/uv/) if they are missing, Luna in `~/luna`, the language and voice models, and the `luna` command. It adds one line to `~/.zshrc` if needed. From a copy of the project, `./install.sh` does the same in place, and `./install.sh --no-voice` leaves the voice out.
 
@@ -125,17 +127,18 @@ The calculation is exact, but the model can choose the **wrong calculation**: wr
 
 ## Creating files
 
-- **CSV and Excel**: "Put the revenue per client in revenue.xlsx". The result goes straight into the file, without being copied by the model. CSV files follow the French Excel format (semicolons, decimal commas).
+- **CSV and Excel**: "Put the revenue per client in revenue.xlsx". The result goes straight into the file, without being copied by the model. Figures, dates and CSV separators follow the region of your Mac. To choose: `"region"` in `config.local.json`, `"us"`, `"uk"` or `"eu"`.
 - **PDF**: "Make a PDF report with an introduction and this table". Tables come straight from the calculations; **the text around them is written by the model and must be reviewed** (it once wrote "a third" for 38%).
 
-A preview is shown before each file is created, and `/undo` cancels it. A replaced file is first copied into `backups/`. Invoices are not supported: no numbering, legal notices or electronic invoicing.
+In `manual` mode, a preview is shown before each file is created, and `/undo` cancels it. A replaced file is first copied into `backups/`. Invoices are not supported: no numbering, legal notices or electronic invoicing.
 
 ## Limits of the protection
 
 - Secrets are recognized by their **name or location** (`.env`, `.ssh`, `*.pem`, "password"…). A password in a file with an ordinary name is not detected.
-- Luna's commands run in the macOS sandbox: no network, no secrets, no reading in the rest of your home folder (except installed programs), and writing only in the working folder and temporary files. In that folder, they can modify or delete without a backup.
+- Luna's commands run in the macOS sandbox: no network, no secrets, no reading in the rest of your home folder (except installed programs), no clipboard, and writing only in the working folder, temporary files and the caches of development tools. In that folder, they can modify or delete without a backup.
 - Commands that you run with `!` are not sandboxed.
-- Spotting risky commands is a help, not a guarantee.
+- Spotting risky commands is a help, not a guarantee. Read a script before you run it yourself: outside Luna, nothing limits it.
+- `backups/` keeps every replaced file, and is never emptied: delete its content when you like.
 
 ## Files
 

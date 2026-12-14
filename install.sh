@@ -80,8 +80,8 @@ cd "$BASE"
 [ -x .venv/bin/python ] || uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
 if [ "$RAM" -lt 32 ] && [ ! -e config.local.json ]; then  # settings for this Mac, kept by updates
-  echo '{"model": "qwen3.5:9b"}' > config.local.json
-  info "Less than 32 GB of memory: using a lighter model, which makes more mistakes"
+  echo '{"model": "qwen3.5:9b", "context": 16384}' > config.local.json
+  info "Less than 32 GB of memory: using a lighter model. It makes more mistakes: do not rely on it for accounting"
 fi
 if [ "$VOICE" = 1 ]; then
   uv pip install --python .venv/bin/python -r requirements-voice.txt
@@ -103,7 +103,7 @@ if ollama show "$MODEL" >/dev/null 2>&1; then
   info "$MODEL: already downloaded"
 else
   FREE=$(( $(df -k "$HOME" | awk 'NR==2 {print $4}') / 1048576 ))
-  case "$MODEL" in qwen3.8:27b) SIZE=18 ;; qwen3.5:9b) SIZE=7 ;; *) SIZE=0 ;; esac
+  case "$MODEL" in qwen3.8:27b) SIZE=18 ;; qwen3.5:9b) SIZE=8 ;; *) SIZE=0 ;; esac
   if [ "$FREE" -lt $((SIZE + 5)) ]; then
     fail "Not enough space on the disk: $FREE GB free, $((SIZE + 5)) GB needed."
   fi

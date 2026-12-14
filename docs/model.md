@@ -66,6 +66,7 @@ Default values are in `config.json`. To change them, create `config.local.json` 
 | `think` | `false` | `true`: the model thinks before answering, slower |
 | `keep_alive` | `"2h"` | delay before freeing the memory; `"0"` for right away |
 | `command_network` | `false` | `true`: accepted commands can use the network |
+| `region` | `"auto"` | figures and dates in created files: `"us"`, `"uk"`, `"eu"` |
 | `wake_word` | `"luna"` | word that wakes it in voice mode |
 | `voices` | English and French | voice for each language |
 

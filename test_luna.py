@@ -1,4 +1,5 @@
 """Tests without the model: .venv/bin/python -m unittest"""
+import datetime
 import os
 import shutil
 import socket
@@ -12,6 +13,7 @@ from unittest import mock
 
 import agent
 import data
+import export
 import main
 import tools
 import verify
@@ -31,7 +33,7 @@ class Tests(unittest.TestCase):
         self.ask = mock.Mock(return_value="yes")
         for obj, name, val in ((tools, "BACKUPS", self.d / "backups"), (tools, "NOTES", self.d / "mem/notes.md"),
                                (agent, "SESSIONS", self.d / "sessions"), (tools, "ask", self.ask),
-                               (tools, "mode", "manual"), (tools, "seen", {}), (tools, "roots", [self.d]), (tools, "readable", set()), (tools, "changes", []), (data, "results", {}), (data, "last", 0), (tools, "allowed_commands", set())):
+                               (tools, "mode", "manual"), (tools, "seen", {}), (tools, "roots", [self.d]), (tools, "readable", set()), (tools, "changes", []), (data, "results", {}), (data, "last", 0), (tools, "allowed_commands", set()), (export, "REGION", "eu")):
             m = mock.patch.object(obj, name, val)
             m.start()
             self.addCleanup(m.stop)
@@ -364,10 +366,23 @@ class Tests(unittest.TestCase):
         self.assertEqual(voice.after_wake("Hey Jarvis, allume", "jarvis"), "Allume")
         self.assertTrue(voice.is_order("Стоп.", voice.STOP) and voice.is_order("Arrête !", voice.STOP))
         self.assertFalse(voice.is_order("Arrête la musique", voice.STOP))
+        self.assertTrue(voice.is_order("Lumineux, bonne nuit.", voice.LEAVE))
+        self.assertFalse(voice.is_order("Raconte comment dire bonne nuit en anglais", voice.LEAVE))
+        self.assertEqual(voice.language("Bonne nuit.", "en"), "fr")
         self.assertTrue(voice.is_order("Be quiet.", voice.STOP) and voice.is_order("Good night, Luna!", voice.LEAVE))
         self.assertIn("on the screen", voice.to_speech("```\nx\n```", "de"))
         self.assertEqual(voice.to_speech("**Total** : 12 500,50 € 😺\n| a | b |\n- Luna", "fr"), "Total : 12500 euros 50 Louna")
         self.assertEqual(voice.sentences("Bonjour. Il est 12.5 h"), ("Bonjour. ", "Il est 12.5 h"))
+
+    def test_voice_download(self):
+        """A dropped connection is retried, then reported."""
+        with mock.patch.object(voice, "load_ears", side_effect=[OSError("net"), None]) as ears, \
+                mock.patch("time.sleep"), mock.patch("builtins.print"), mock.patch.dict(os.environ):
+            voice.setup({})
+            self.assertEqual(ears.call_count, 2)
+            ears.side_effect = OSError("net")
+            with self.assertRaises(voice.VoiceError):
+                voice.setup({})
 
     def test_voice_language(self):
         for text, lang in (("Quelle heure est-il ?", "fr"), ("What time is it?", "en"), ("Il est 13 h 31.", "fr"),
@@ -408,6 +423,54 @@ class Tests(unittest.TestCase):
             self.assertEqual(app.mouth.say.call_args_list[0], mock.call(spoken))
             self.assertIsNone(next(todo, None))
             self.assertEqual("check before use" in out.get(), "8 888" in spoken)
+
+    @sandbox
+    def test_isolation(self):
+        """Commands cannot reach the clipboard or other programs, nor fill the memory."""
+        self.assertIn("Exit code 0\n0", tools.Bash("pbpaste | wc -c | tr -d ' '"))
+        self.assertNotIn("reached", tools.Bash(f"kill -0 {os.getpid()} && echo reached"))
+        with mock.patch.object(tools, "OUTPUT_LIMIT", 1000):
+            code, out = tools.run(["/bin/sh", "-c", "echo start; yes | head -c 500000; echo end"])
+        self.assertTrue(out.startswith("start") and out.endswith("end\n") and len(out) < 200_000)
+        with self.assertRaises(tools.Refusal):
+            tools.run(["/bin/sh", "-c", "yes"], timeout=0.5)
+
+    def test_files_run_later(self):
+        tools.mode = "auto"
+        tools.Write(self.d / "a.txt", "x")
+        self.ask.assert_not_called()
+        self.ask.return_value = "no"
+        for name in (".git/hooks/pre-commit", ".zshrc"):
+            with self.assertRaises(tools.Rejected):
+                tools.Write(self.d / name, "x")
+
+    def test_failures(self):
+        """A crash in a tool or a stopped Ollama does not end the conversation."""
+        with mock.patch.dict(tools.FUNCTIONS, {"LS": mock.Mock(side_effect=KeyError("x"))}):
+            self.assertFalse(tools.call("LS", {})[1])
+        self.assertFalse(tools.call("Nope", {})[1])
+        self.assertFalse(tools.call("LS", {"wrong": 1})[1])
+        a = agent.Agent()
+        with mock.patch.object(a, "request", side_effect=ConnectionRefusedError), \
+                mock.patch.object(agent, "start_server", side_effect=agent.ModelError("down")) as start:
+            with self.assertRaises(agent.ModelError):
+                list(a.stream(a.messages))
+            start.assert_called_once()
+
+    def test_regions(self):
+        rows = [(Decimal("1234.50"), datetime.date(2026, 12, 31))]
+        for region, csv_line, shown in (("eu", "1234,50;31/12/2026", "1\u00a0234,50"), ("us", "1234.50,12/31/2026", "1,234.50"),
+                                        ("uk", "1234.50,31/12/2026", "1,234.50")):
+            with mock.patch.object(export, "REGION", region):
+                self.assertIn(csv_line, export.to_csv(["a", "b"], rows).decode("utf-8-sig"))
+                self.assertEqual(export.figure(rows[0][0]), shown)
+                kind, values, _, warnings = data.convert(["02/01/2026", "03/01/2026"], [1, 2], "d")
+                self.assertEqual(values[0].month, 2 if region == "us" else 1)
+                self.assertIn("cannot be told apart", warnings[0])
+                self.assertFalse(data.convert(["02/01/2026", "31/01/2026"], [1, 2], "d")[3])
+        known = ["RESULT 1\nt\n12345.00\n1234.56"]
+        self.assertEqual(data.unverified("$12,345 and $1,234.56, so 12 345 €", known), [])
+        self.assertEqual(data.unverified("$99,345", known), ["99,345"])
 
     def test_piped_input(self):
         a, b = socket.socketpair()

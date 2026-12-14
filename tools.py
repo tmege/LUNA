@@ -12,6 +12,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 import unicodedata
 import warnings
@@ -77,7 +78,7 @@ def confirm(*args, **kwargs):
 
 def clean(text):
     """Strips control characters, so nothing can disguise what is displayed."""
-    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩]", "", text)
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", "", text)
 
 
 # ---------- Secrets ----------
@@ -175,6 +176,11 @@ def sandbox_profile(read=(), write=()):
     # Stops a command from leaving the sandbox through another program.
     lines.append('(deny process-exec (literal "/usr/bin/security") (literal "/usr/bin/open")'
                  ' (literal "/usr/bin/osascript") (literal "/bin/launchctl"))')
+    # Nor reach the clipboard (often a password), the keychain or the user's other programs.
+    lines.append('(deny appleevent-send) (deny lsopen)')
+    lines.append('(deny mach-lookup (global-name "com.apple.pasteboard.1") (global-name "com.apple.SecurityServer")'
+                 ' (global-name "com.apple.securityd.xpc"))')
+    lines.append('(deny signal) (allow signal (target same-sandbox))')
     if not command_network:
         lines.append("(deny network*)")
     return "\n".join(lines)
@@ -369,6 +375,7 @@ def make_diff(old, new):
 def backup(p):
     dest = BACKUPS / datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f") / (
         p.relative_to(HOME) if HOME in p.parents else str(p).lstrip("/"))
+    BACKUPS.mkdir(parents=True, exist_ok=True, mode=0o700)
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(p, dest)
     return dest
@@ -466,6 +473,12 @@ def PDF(path, markdown):
     return f"Created {p} ({pages} page{'s' if pages > 1 else ''}).{note}" + (f"\n{warning.strip()}" if warning else "")
 
 
+def runs_later(p):
+    """Files that other programs execute by themselves, outside the sandbox: always ask."""
+    return ".git" in p.parts or p.name in (".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".profile") \
+        or "LaunchAgents" in p.parts
+
+
 def apply(p, old, new):
     """Shows the diff, asks, backs up the previous version, then writes."""
     global mode
@@ -474,10 +487,10 @@ def apply(p, old, new):
     if old == new:
         return "No change."
     stamp = p.stat().st_mtime_ns if old is not None else None
-    if mode not in ("accept edits", "auto"):
+    if mode not in ("accept edits", "auto") or runs_later(p):
         verb = "Create file" if old is None else "Edit file"
         if confirm("diff", f"{verb} {p}", make_diff(old, new), f"Do you want to {verb.split()[0].lower()} {p.name}?",
-                   always="Yes, allow all edits during this session") == "always":
+                   always=None if runs_later(p) else "Yes, allow all edits during this session") == "always":
             mode = "accept edits"
     else:
         show_diff(make_diff(old, new))
@@ -537,12 +550,15 @@ def Edit(path, old_text, new_text):
 
 RISKY = re.compile(
     r"\b(rm|rmdir|unlink|shred|dd|mkfs|diskutil|sudo|truncate|kill|killall|pkill|shutdown|reboot|chown|chmod|"
-    r"mv|cp|ln|tee|patch|rsync|crontab|defaults)\b|\b(sed|perl|ruby)\b[^|;&]*\s-\w*i|-delete\b|--force\b|--hard\b|\bgit\s+(clean|reset|checkout|restore|push)\b|"
+    r"mv|cp|ln|tee|patch|rsync|crontab|defaults)\b|\b(sed|perl|ruby)\b[^|;&]*\s-\w*i|-delete\b|--force\b|--hard\b|\bgit\s+(clean|reset|checkout|restore|push|switch|stash|rebase)\b|\bgit\s+branch\s+-D|"
     r"\bfind\b.*-exec|\|\s*(ba|z)?sh\b|(?<![0-9&>])>(?![>&])")
 
 
+OUTPUT_LIMIT = 1_000_000  # bytes kept at the start and at the end of an output: 'yes' must not fill the memory
+
+
 def run(argv, env=None, timeout=120, cwd=None, visible=False):
-    stopped = []
+    stopped, late = [], []
 
     def stop():
         stopped.append(True)
@@ -550,18 +566,29 @@ def run(argv, env=None, timeout=120, cwd=None, visible=False):
             os.killpg(proc.pid, signal.SIGKILL)
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, env=env, start_new_session=True, cwd=cwd)
+    timer = threading.Timer(timeout, lambda: (late.append(True), stop()))
+    timer.start()
+    start, end, skipped = b"", b"", False
     try:
-        with running(stop) if visible else contextlib.nullcontext():
-            out, _ = proc.communicate(timeout=timeout)
-        if stopped:
-            raise KeyboardInterrupt
-    except (subprocess.TimeoutExpired, KeyboardInterrupt) as e:
+        with running(stop) if visible else contextlib.nullcontext(), proc.stdout:
+            while piece := proc.stdout.read1(65536):
+                if len(start) < OUTPUT_LIMIT:
+                    start += piece
+                else:
+                    skipped = skipped or len(end) + len(piece) > OUTPUT_LIMIT
+                    end = (end + piece)[-OUTPUT_LIMIT:]
+            proc.wait()
+    except KeyboardInterrupt:
         stop()
-        proc.communicate()
-        if isinstance(e, KeyboardInterrupt):
-            raise
+        proc.wait()
+        raise
+    finally:
+        timer.cancel()
+    if late:
         raise Refusal(f"Command stopped after {timeout} seconds.")
-    return proc.returncode, out.decode("utf-8", "replace")
+    if stopped:
+        raise KeyboardInterrupt
+    return proc.returncode, (start + (b"\n[...]\n" if skipped else b"") + end).decode("utf-8", "replace")
 
 
 def Bash(command):
@@ -636,7 +663,7 @@ def Remember(note):
     note = " ".join(clean(note).split())[:400]
     if not note:
         raise Refusal("Empty note.")
-    NOTES.parent.mkdir(parents=True, exist_ok=True)
+    NOTES.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(NOTES, "a", encoding="utf-8") as f:
         f.write(f"- {datetime.date.today()}: {note}\n")
     return "Note saved."
@@ -695,8 +722,8 @@ def call(name, args):
         result, ok = FUNCTIONS[name](**args), True
     except Rejected:
         raise
-    except (Refusal, OSError, TypeError, ValueError) as e:
-        result, ok = f"ERROR: {e}", False
+    except Exception as e:  # a damaged file or a wrong argument must not end the conversation
+        result, ok = f"ERROR: {e or type(e).__name__}", False
     if len(result) > MAX_OUTPUT:
         images = getattr(result, "images", ())
         result = Media(result[:MAX_OUTPUT] + "\n… (truncated: ask for a more specific part)")

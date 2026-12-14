@@ -1,7 +1,5 @@
 memory/
 backups/
-memoire/
-sauvegardes/
 .venv/
 __pycache__/
 .DS_Store

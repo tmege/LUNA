@@ -3,6 +3,7 @@ import csv
 import datetime
 import io
 import re
+import subprocess
 from decimal import Decimal
 from xml.sax.saxutils import escape
 
@@ -10,12 +11,32 @@ FONTS = "/System/Library/Fonts/Supplemental/"
 ACCENT = "#1f4e79"
 
 
-def french(v, places=None):
-    """1234.5 -> '1 234,50' (with non-breaking spaces)."""
+REGION = None  # "us", "uk" or "eu", found once; "region" in the settings takes priority
+DATES = {"us": "%m/%d/%Y", "uk": "%d/%m/%Y", "eu": "%d/%m/%Y"}
+
+
+def region():
+    """How this Mac writes figures: us 1,234.50 and 12/31/2026, uk 1,234.50 and 31/12/2026, eu 1 234,50."""
+    global REGION
+    if REGION is None:
+        try:
+            locale = subprocess.run(["/usr/bin/defaults", "read", "-g", "AppleLocale"], capture_output=True, text=True,
+                                    timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            locale = ""
+        m = re.search(r"rg=([a-z]{2})", locale) or re.search(r"_([A-Za-z]{2})\b", locale)
+        country = m[1].upper() if m else ""
+        REGION = "us" if country == "US" else "uk" if country in ("GB", "IE", "AU", "NZ", "IN", "SG", "MT") else "eu"
+    return REGION
+
+
+def figure(v, places=None):
+    """1234.5 -> '1 234,50' (with non-breaking spaces) or '1,234.50'."""
     if places is None:
         places = max(2, -v.normalize().as_tuple().exponent) if isinstance(v, Decimal) and v != v.to_integral() else \
             0 if v == int(v) else 2
-    return f"{v:,.{places}f}".replace(",", " ").replace(".", ",")
+    t = f"{v:,.{places}f}"
+    return t.replace(",", "\u00a0").replace(".", ",") if region() == "eu" else t
 
 
 def column_places(rows, i):
@@ -30,20 +51,21 @@ def column_places(rows, i):
 
 
 def to_csv(names, rows):
-    """For French spreadsheets: semicolons, decimal commas, accents recognized."""
+    """For the spreadsheets of this region: '1234,50;' or '1234.50,', accents recognized."""
+    mark = "," if region() == "eu" else "."
     def cell(v):
         if v is None:
             return ""
         if isinstance(v, float):
-            return f"{v:.6f}".rstrip("0").rstrip(".").replace(".", ",")
+            return f"{v:.6f}".rstrip("0").rstrip(".").replace(".", mark)
         if isinstance(v, Decimal):
-            return f"{v:f}".replace(".", ",")
+            return f"{v:f}".replace(".", mark)
         if isinstance(v, datetime.date):
-            return v.strftime("%d/%m/%Y")
+            return v.strftime(DATES[region()])
         text = str(v)
         return "'" + text if text[:1] in "=@" and text else text  # never run as a formula by a spreadsheet
     out = io.StringIO(newline="")
-    w = csv.writer(out, delimiter=";")
+    w = csv.writer(out, delimiter=";" if mark == "," else ",")
     w.writerow([cell(n) for n in names])
     w.writerows([cell(v) for v in r] for r in rows)
     return out.getvalue().encode("utf-8-sig")
@@ -59,7 +81,7 @@ def to_xlsx(names, rows):
         sheet.write_string(0, i, str(name), head)
         places = column_places(rows, i)
         number = book.add_format({"num_format": "0" if not places else "#,##0." + "0" * places})
-        date = book.add_format({"num_format": "dd/mm/yyyy"})
+        date = book.add_format({"num_format": "mm/dd/yyyy" if region() == "us" else "dd/mm/yyyy"})
         width = len(str(name))
         for n, r in enumerate(rows, 1):
             v = r[i]
@@ -67,7 +89,7 @@ def to_xlsx(names, rows):
                 continue
             if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool):
                 sheet.write_number(n, i, v, number)
-                width = max(width, len(french(v, places or 0)))
+                width = max(width, len(figure(v, places or 0)))
             elif isinstance(v, datetime.date):
                 sheet.write_datetime(n, i, v if isinstance(v, datetime.datetime)
                                      else datetime.datetime(v.year, v.month, v.day), date)
@@ -84,16 +106,16 @@ def to_xlsx(names, rows):
 
 
 def markdown_table(names, rows):
-    """A calculation result as a Markdown table, with French numbers."""
+    """A calculation result as a Markdown table, with the figures of this region."""
     places = [column_places(rows, i) for i in range(len(names))]
 
     def cell(v, p):
         if v is None:
             return ""
         if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool):
-            return french(v, p)
+            return figure(v, p)
         if isinstance(v, datetime.date):
-            return v.strftime("%d/%m/%Y")
+            return v.strftime(DATES[region()])
         return re.sub(r"([\\|*_`\[\]<>])", r"\\\1", " ".join(str(v).split()))
     lines = ["| " + " | ".join(cell(str(n), None) for n in names) + " |",
              "|" + "|".join("---" if p is None else "---:" for p in places) + "|"]

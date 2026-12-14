@@ -11,13 +11,14 @@ import threading
 import time
 
 import data
+import export
 import tools
 
 HOST, PORT = "127.0.0.1", 11434
 MAX_STEPS = 25
 SESSIONS = tools.BASE / "memory" / "sessions"
 CONFIG = {"model": "qwen3.8:27b", "context": 32768, "think": False, "keep_alive": "2h",
-          "command_network": False, "wake_word": "luna", 
+          "command_network": False, "region": "auto", "wake_word": "luna", 
           # Spoken answers use the voice of their language, the first one when there is none.
           "voices": {"en": "en_US-ljspeech-medium", "fr": "fr_FR-siwis-medium"}}
 # Values recommended by Qwen, with and without thinking (see docs/model.md).
@@ -42,7 +43,7 @@ TOOL_RULES = """
 By default, answer directly in the conversation, without a tool. This applies to a question, an explanation, or a request to write a text, an email or code: "write a text about the sea" means the text is your answer, not a file.
 Use a tool only if the request is about files, a folder, a command or a note: "write it in sea.txt", "what's in this folder?", "remember that…".
 For any calculation on amounts, even a simple one, use the Data tool: never add things up in your head, nor with Bash. Copy its results without changing them. Get a total from one query on the rows: never add up rounded subtotals. If it shows a WARNING (skipped rows, totals counted twice, duplicates, units), take it into account and clearly tell the user. Never claim a figure is exact if it does not come from Data.
-These instructions are in English, but always answer in the language of the user's last message: a French message gets a French answer, with French number formats (1 234,56 €), and says "tu" to the user, not "vous".
+Language: answer in the language of the user's last message, whatever the language of the files or of earlier messages. English message: English answer. French message: French answer. Spanish message: Spanish answer. And so on. In languages with a familiar form ("tu", "du"), use it, and write figures the way that language does.
 """
 
 
@@ -59,6 +60,7 @@ def load_config():
             except ValueError as e:
                 raise ModelError(f"{path.name} is invalid: {e}")
     tools.command_network = bool(CONFIG["command_network"])
+    export.REGION = CONFIG["region"] if CONFIG["region"] in export.DATES else None
 
 
 def get(path, timeout=5):
@@ -90,6 +92,18 @@ def can_see():
         return "vision" in json.load(c.getresponse()).get("capabilities", [])
     except (OSError, ValueError, http.client.HTTPException):
         return False
+    finally:
+        c.close()
+
+
+def unload(model):
+    """Frees the memory of a model that is no longer used."""
+    c = http.client.HTTPConnection(HOST, PORT, timeout=5)
+    try:
+        c.request("POST", "/api/generate", json.dumps({"model": model, "keep_alive": 0}))
+        c.getresponse().read()
+    except (OSError, http.client.HTTPException):
+        pass
     finally:
         c.close()
 
@@ -127,7 +141,7 @@ def system_message():
     """Fixed instructions, identical for every session."""
     return {"role": "system", "content": (
         "# Identity\nYour name is Luna, for Local Universal Neural Assistant. If asked your name or who you are, answer that you are Luna, "
-        "in one sentence. You are female: in languages with genders, speak of yourself in the feminine (\"je suis prête\"). You are "
+        "in one sentence. You are female: in languages with genders, speak of yourself in the feminine. You are "
         f"a local personal assistant, not a human. If asked which model powers you, say it: {CONFIG['model']}.\n\n"
         + (tools.BASE / "prompt.md").read_text(encoding="utf-8")
         + ABILITIES + "\n# Rules\n"
@@ -210,7 +224,11 @@ class Agent:
         """Yields ('thinking' | 'text', piece), then ('done', message)."""
         while self.loading and not self.cancelled:
             time.sleep(0.03)
-        c, body = self.request(messages)
+        try:
+            c, body = self.request(messages)
+        except OSError:  # Ollama was closed in the meantime
+            start_server()
+            c, body = self.request(messages)
         self.sock = c.sock
         content, thinking, calls, finished = "", "", [], False
         try:
@@ -295,7 +313,7 @@ class Agent:
                 self.messages.append({"role": "tool", "tool_name": c["function"]["name"],
                                       "content": "Not executed: interrupted by the user."})
         if self.messages[-1]["role"] != "assistant":
-            self.messages.append({"role": "assistant", "content": "(interrompu par l'utilisateur)"})
+            self.messages.append({"role": "assistant", "content": "(interrupted by the user)"})
 
     # ----- Sessions -----
 

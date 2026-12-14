@@ -18,7 +18,7 @@ EARS = "nemo-parakeet-tdt-0.6b-v3"  # runs on the processor: the GPU is busy wit
 RATE = 16000
 FRAME = 512  # 32 ms, imposed by the speech detector
 # What the recognizer writes when someone says the wake word.
-VARIANTS = {"luna": "luna louna loona lunar lula lunna".split()}
+VARIANTS = {"luna": "luna louna loona lunar lula lunna lumina".split()}
 CALLS = {"hi", "hello", "yo", "hey", "he", "eh", "et", "ey", "ok", "okay", "dis", "dit", "di", "d", "bonjour", "salut", "bon", "allo", "ah", "oh", "a"}
 
 
@@ -81,11 +81,11 @@ def is_echo(heard, spoken):
 # Frequent words that tell languages apart.
 COMMON = {lang: set(words.split()) for lang, words in {
     "en": "the is are was were i you it he she they we my your his her this that what when where who how why which and of to in "
-          "on for with from have has do does can will would not there here yes hello thanks please time day good it's i'm "
+          "on for with from have has do does can will would not there here yes hello thanks please time day good night morning it's i'm "
           "don't tell give make show read write",
     "fr": "le la les un une des du de et est sont était je tu il elle nous vous ils mon ma mes ton ta tes son sa ses ce cette "
           "que qui quoi quand où comment pourquoi quel quelle dans sur pour avec sans pas ne plus oui non bonjour merci heure "
-          "jour fait font c'est j'ai as ai au aux en y",
+          "jour nuit bonne bon fait font c'est j'ai as ai au aux en y",
     "es": "el la los las un una unos y es son era yo tú él ella nosotros mi tu su este esta que qué quién cuándo dónde cómo por "
           "para con sin no sí hola gracias hora día en de del al muy está están hay",
     "de": "der die das ein eine einen und ist sind war ich du er sie es wir ihr mein dein sein dieser diese was wer wann wo wie "
@@ -94,6 +94,9 @@ COMMON = {lang: set(words.split()) for lang, words in {
           "per con senza non sì no ciao grazie ora giorno di del della al sei ha ho",
     "pt": "o a os as um uma e é são era eu você ele ela nós meu seu este esta que quem quando onde como por para com sem não "
           "sim olá obrigado hora dia em de do da no na está"}.items()}
+
+
+NAMES = {"en": "English", "fr": "French", "es": "Spanish", "de": "German", "it": "Italian", "pt": "Portuguese"}
 
 
 def language(text, default):
@@ -326,7 +329,9 @@ LEAVE = re.compile(r"^(goodbye|good bye|good night|leave voice mode|(turn|switch
 
 
 def is_order(text, pattern):
-    return bool(pattern.match(" ".join(plain(text))))
+    words = plain(text)
+    # The name may come first, misheard: "Lumina, good night".
+    return any(pattern.match(" ".join(w)) for w in (words, words[1:] if len(words) <= 5 else []))
 
 
 def chime(name="Tink"):
@@ -337,8 +342,20 @@ def chime(name="Tink"):
 def setup(voices):
     """Downloads the models once. The only step that uses the network."""
     import sys
-    print("Speech recognition (about 700 MB)…")
-    load_ears()
+    # The default accelerated download can hang forever when the connection drops: use plain HTTP, with a time limit.
+    os.environ.update(HF_HUB_DISABLE_XET="1", HF_HUB_DOWNLOAD_TIMEOUT="30")
+    print("Speech recognition (about 700 MB)…", flush=True)
+    for attempt in range(1, 6):
+        try:
+            load_ears()
+            break
+        except ImportError:
+            raise
+        except Exception as e:  # network errors come from several libraries
+            if attempt == 5:
+                raise VoiceError(f"Download failed: {str(e)[:300]}") from e
+            print(f"Connection problem, resuming ({attempt}/4)…", flush=True)
+            time.sleep(5 * attempt)
     VOICES.mkdir(exist_ok=True)
     for name in voices.values():
         if not (VOICES / f"{name}.onnx").exists():

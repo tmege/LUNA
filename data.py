@@ -9,10 +9,12 @@ import unicodedata
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+import export
+
 EXCEL = {".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"}
 FILES = EXCEL | {".csv", ".tsv"}
 MAX_ROWS = 60  # rows of a result given to the model
-TOTAL_WORDS = re.compile(r"^\s*(sous[- ]?total|total|totaux|grand total|subtotal|report|à reporter|solde (initial|final|au))\b", re.I)
+TOTAL_WORDS = re.compile(r"^\s*(sous[- ]?total|total|totaux|grand total|subtotal|report( à nouveau)?\s*$|à reporter|solde (initial|final|au))\b", re.I)
 
 
 INCLUDED = "they ARE COUNTED unless the query excludes them"
@@ -176,6 +178,11 @@ def convert(values, lines, name):
     if dates >= 0.8 * len(filled):
         month_first = any((m := DATE.match(t)) and len(m[1]) < 3 and int(m[2]) > 12 for t in texts) and not any(
             (m := DATE.match(t)) and len(m[1]) < 3 and int(m[1]) > 12 for t in texts)
+        short = [m for t in texts if (m := DATE.match(t)) and len(m[1]) < 3]
+        if short and all(int(m[1]) <= 12 and int(m[2]) <= 12 for m in short) and any(m[1] != m[2] for m in short):
+            month_first = export.region() == "us"
+            warnings.append(f"column {name}: day and month cannot be told apart, read as "
+                            f"{'month/day' if month_first else 'day/month'}/year. Check one date with the user")
         out = [v if isinstance(v, datetime.date) else to_date(v, month_first) if isinstance(v, str) else None
                for v in values]
         if month_first:
@@ -407,4 +414,8 @@ def unverified(answer, sources):
     for s in sources:
         known |= set(amounts(s)) | {abs(Decimal(n)) for n in re.findall(r"\d+(?:\.\d+)?", s)}
     rounded = {round(k, d) for k in known for d in (0, 1, 2)}
-    return [t for v, t in amounts(answer).items() if v not in known and v not in rounded]
+
+    def whole(t):
+        """12,345 or 12.345 can also be twelve thousand, depending on the language."""
+        return Decimal(re.sub(r"\D", "", t)) if re.fullmatch(r"-?\d{1,3}[.,]\d{3}", t) else None
+    return [t for v, t in amounts(answer).items() if not {v, whole(t)} & (known | rounded)]
