@@ -268,6 +268,11 @@ def summary(name, result, ok):
     lines = clean(result).splitlines()
     if not ok:
         return lines[0]
+    if name == "Read" and ": image " in lines[0]:
+        return "Read image" + lines[0].rsplit(": image", 1)[1].removesuffix(", attached.")
+    if name == "Read" and ": PDF, " in lines[0]:
+        shown = sum(l.startswith("--- Page ") for l in lines)
+        return f"Read {shown} of {lines[0].rsplit(': PDF, ', 1)[1]}"
     if name == "Read":
         return f"Read {len(lines) - 1} lines"
     if name == "LS":
@@ -282,6 +287,43 @@ def summary(name, result, ok):
     if name in ("Write", "Edit") and "Previous version" in result:
         return "Updated (previous version kept in backups)"
     return lines[0].replace(str(tools.HOME), "~")
+
+
+def mentioned(line):
+    """Paths written as @path, plus images and PDFs dropped in the terminal (full path, escaped or quoted)."""
+    word = r"(?:\\.|[^\\ \t\n])+"
+    found = re.findall(rf"(?:^|[ \t\n])@({word})", line)
+    for quoted, bare in re.findall(rf"(?:^|[ \t\n])(?:'([^'\n]+)'|((?:/|~/){word}))", line):
+        path = quoted or bare
+        if Path(path).suffix.lower() in tools.IMAGES | {".pdf"}:
+            found.append(path)
+    for path in dict.fromkeys(found):
+        for candidate in (path, re.sub(r"\\(.)", r"\1", path), path.rstrip(".,;:!?)")):
+            if (p := Path(os.path.expanduser(candidate))).exists():
+                yield p
+                break
+
+
+def attach(line):
+    """Adds the content of the files mentioned in a message. Returns (text, images)."""
+    extra, images = "", []
+    for path in mentioned(line):
+        kind = "LS" if path.is_dir() else "Read"
+        try:
+            result, ok = tools.call(kind, {"path": str(path)})
+        except tools.Rejected as e:
+            result, ok = str(e), False
+        note = f"  ⎿  {short(path)}: {summary(kind, result, ok)}"
+        if console.is_terminal:
+            say(note, "dim" if ok else "red")
+        elif not ok:
+            print(clean(note), file=sys.stderr)
+        if ok:
+            extra += f"\n\n[Contenu déjà joint, inutile de rouvrir ce fichier : {path}]\n{result}"
+            images += getattr(result, "images", ())
+    if extra and console.is_terminal:
+        console.print()
+    return line + extra, images
 
 
 class App:
@@ -324,10 +366,10 @@ class App:
                 self.typed += keys.typed.decode("utf-8", "ignore")
         return message
 
-    def turn(self, request):
+    def turn(self, request, images=()):
         ag = self.agent
         ag.cancelled = False
-        ag.messages.append({"role": "user", "content": request})
+        ag.messages.append(core.message("user", request, images))
         started = time.time()
         try:
             for _ in range(core.MAX_STEPS):
@@ -345,7 +387,7 @@ class App:
                     result, ok = tools.call(name, args)
                     say("  ⎿  " + summary(name, result, ok), "dim" if ok else "red")
                     console.print()
-                    ag.messages.append({"role": "tool", "tool_name": name, "content": result})
+                    ag.messages.append(core.message("tool", result, getattr(result, "images", ()), tool_name=name))
             else:
                 say(f"Stopped after {core.MAX_STEPS} steps. Type 'continue' to go on.")
             if time.time() - started > 30:
@@ -379,7 +421,7 @@ class App:
             for k, v in COMMANDS.items():
                 t.add_row(Text(k, ACCENT), v)
             t.add_row("", "")
-            for k, v in (("@path", "Attach a file to your message"), ("!command", "Run a shell command yourself"),
+            for k, v in (("@path", "Attach a file, image or PDF (or drop it in the window)"), ("!command", "Run a shell command yourself"),
                          ("shift+tab", "Switch mode: default, accept edits, plan"),
                          ("esc", "Interrupt pab7"), ("ctrl+j", "New line (or \\ then enter)"),
                          ("ctrl+c twice", "Quit")):
@@ -408,6 +450,7 @@ class App:
             i = menu(names, names.index(current) if current in names else 0)
             if i is not None and names[i] != current:
                 core.CONFIG["model"] = names[i]
+                tools.vision = core.can_see()
                 ag.ready.clear()
             say(f"  ⎿  Model: {core.CONFIG['model']} (edit config.json to change the default)")
         elif name == "/resume":
@@ -466,25 +509,6 @@ class App:
         self.agent.messages += [
             {"role": "user", "content": f"J'ai exécuté : {command}\nCode {code}\n{out[:tools.MAX_OUTPUT]}"},
             {"role": "assistant", "content": "Vu."}]
-
-    def attach(self, line):
-        """Adds the content of files mentioned with @path."""
-        extra = ""
-        for name in dict.fromkeys(re.findall(r"(?:^|\s)@(\S+)", line)):
-            path = Path(os.path.expanduser(name))
-            if not path.exists():
-                path = Path(os.path.expanduser(name.rstrip(".,;:!?)")))
-            if not path.exists():
-                continue
-            kind = "LS" if path.is_dir() else "Read"
-            try:
-                result, ok = tools.call(kind, {"path": str(path)})
-            except tools.Rejected as e:
-                result, ok = str(e), False
-            say(f"  ⎿  {short(path)}: {summary(kind, result, ok)}", "dim" if ok else "red")
-            if ok:
-                extra += f"\n\n[{path}]\n{result}"
-        return line + extra
 
     # ----- Input -----
 
@@ -579,7 +603,7 @@ class App:
                     if line[1:].strip():
                         self.shell(line[1:].strip())
                 else:
-                    self.turn(self.attach(line))
+                    self.turn(*attach(line))
             except EOFError:
                 return
             console.print()
@@ -610,15 +634,15 @@ class Complete(Completer):
                 if k.startswith(text):
                     yield Completion(k, -len(text), display_meta=v)
         elif m := re.search(r"(?:^|\s)@(\S*)$", text):
-            found = [f for f in self.paths() if m[1].lower() in f.lower() and " " not in f]
+            found = [f for f in self.paths() if m[1].lower() in f.lower() and "\n" not in f]
             for f in sorted(found, key=len)[:20]:
-                yield Completion(f, -len(m[1]))
+                yield Completion(re.sub(r"([\s\\])", r"\\\1", f), -len(m[1]), display=f)
 
 
 def headless(request):
     """One answer on standard output, without asking anything: edits and commands are refused."""
     ag = core.Agent()
-    ag.messages.append({"role": "user", "content": request})
+    ag.messages.append(core.message("user", *attach(request)))
     for _ in range(core.MAX_STEPS):
         ag.trim()
         for kind, piece in ag.stream(ag.messages):
@@ -637,7 +661,7 @@ def headless(request):
             except tools.Rejected:
                 result = ("ERROR: edits and commands are not allowed in one-shot mode (pab7 -p). "
                           "Tell the user to open pab7 without -p to do this.")
-            ag.messages.append({"role": "tool", "tool_name": name, "content": result})
+            ag.messages.append(core.message("tool", result, getattr(result, "images", ()), tool_name=name))
     return 1
 
 

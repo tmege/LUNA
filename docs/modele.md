@@ -15,7 +15,15 @@ pab7 utilise **Qwen3.8-27B**, publié par Qwen (Alibaba) et exécuté par Ollama
 | Date limite des connaissances | non publiée |
 | Langues | non précisées sur la fiche |
 
-pab7 n'utilise pas les images pour l'instant.
+## Images et PDF
+
+- **Images** (PNG, JPEG, HEIC, WebP, GIF, TIFF, BMP) : réduites à 1 280 pixels avant lecture, soit environ 1 000 jetons et 15 à 20 s. Un très petit texte peut devenir illisible : recadre l'image.
+- **PDF avec du texte** : le texte est extrait, page par page.
+- **PDF scannés** : les pages sont montrées au modèle comme des images, 3 au maximum à la fois.
+- Les PDF protégés par mot de passe ne sont pas lus.
+- Tout est traité sur ton Mac. Les images lues sont enregistrées avec la conversation, dans `memory/sessions/`.
+
+Le modèle peut mal lire un chiffre : vérifie les montants importants.
 
 Sources : [fiche de Qwen](https://huggingface.co/Qwen/Qwen3.8-27B), [page Ollama](https://ollama.com/library/qwen3.8), consultées le 14 décembre 2026.
 
@@ -81,6 +89,7 @@ Mac M2 Pro, 32 Go, Ollama 0.40.22, contexte de 32 768 jetons, le 14 décembre 20
 | Texte de 200 mots, sans réflexion | 35 à 45 s |
 | Vitesse d'écriture, sans réflexion | environ 9 à 13 jetons/s |
 | Vitesse d'écriture, avec réflexion (un seul essai) | environ 20 jetons/s, mais bien plus de jetons à produire |
+| Image de 2 400 pixels, réduite à 1 280 | 17 à 24 s, contre 58 s sans réduction |
 | Lecture d'un texte nouveau | 79 jetons/s (3 essais de 3 000 jetons) |
 | Mémoire occupée par le modèle | 18 à 19 Go, entièrement sur le GPU |
 

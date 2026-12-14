@@ -40,7 +40,7 @@ ln -s "$PWD/bin/pab7" ~/.local/bin/pab7
 | `/memory` | voir les notes |
 | `/init` | créer un `PAB7.md`, des consignes propres au dossier |
 | `/exit` | quitter |
-| `@fichier` | joindre un fichier |
+| `@fichier` | joindre un fichier, une image ou un PDF ; on peut aussi glisser une image ou un PDF dans la fenêtre |
 | `!commande` | lancer une commande toi-même ; sa sortie rejoint la conversation |
 | Échap | interrompre |
 | Maj+Tab | changer de mode : normal, modifications acceptées d'office, plan (ne change rien) |

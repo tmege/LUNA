@@ -1,4 +1,5 @@
 """Tools pab7 can use, and the rules that protect files and secrets."""
+import base64
 import datetime
 import difflib
 import os
@@ -6,7 +7,9 @@ import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
@@ -16,7 +19,13 @@ BACKUPS = BASE / "backups"
 MAX_OUTPUT = 8000  # characters returned to the model per call (it reads ~80 tokens/s)
 SKIPPED_DIRS = {"node_modules", ".git", ".venv", "venv", "__pycache__", "Library", ".Trash"}
 
+IMAGES = {".png", ".jpg", ".jpeg", ".heic", ".webp", ".gif", ".tif", ".tiff", ".bmp"}
+IMAGE_SIZE = 1280  # longest side in pixels: about 1,000 tokens and 15 s of reading
+SCAN_SIZE = 1600  # scanned pages need more detail
+MAX_SCANS = 3  # scanned pages per call
+
 command_network = False
+vision = True  # whether the current model can see images
 mode = "default"  # default | accept edits | plan
 allowed_commands = set()  # exact commands approved for the session
 seen = {}  # path -> modification time when it was read
@@ -28,6 +37,11 @@ class Refusal(Exception):
 
 class Rejected(Refusal):
     """The user said no: the turn stops."""
+
+
+class Media(str):
+    """A text result that comes with images (base64)."""
+    images = ()
 
 
 def ask(kind, title, body, question, always=None, risky=False):
@@ -68,8 +82,16 @@ def is_secret(path):
     return any(re.search(s, c) for s in SECRETS for c in candidates)
 
 
+def plain(name):
+    return " ".join(unicodedata.normalize("NFKC", name).replace("’", "'").split())
+
+
 def resolve(path, writing=False):
     absolute = Path(os.path.abspath(os.path.expanduser(str(path))))
+    if not writing and not absolute.exists() and absolute.parent.is_dir():
+        # macOS screenshots have special spaces and accents in their names, which the model types differently.
+        same = [p for p in absolute.parent.iterdir() if plain(p.name) == plain(absolute.name)]
+        absolute = same[0] if len(same) == 1 else absolute
     real = absolute.resolve()
     if is_secret(absolute) or is_secret(real):
         raise Refusal("Access denied: this path looks like a secrets file.")
@@ -130,8 +152,82 @@ def LS(path="."):
     return f"{p}\n" + ("\n".join(names) or "(empty)")
 
 
-def Read(path, offset=1, limit=150):
+def shrink(p, size):
+    """Converts an image with the macOS 'sips' tool and returns it in base64."""
+    if p.stat().st_size > 100_000_000:
+        raise Refusal("Image too large (over 100 MB).")
+    code, out = run(["/usr/bin/sips", "-g", "pixelWidth", "-g", "pixelHeight", str(p)], timeout=30)
+    sides = [int(n) for n in re.findall(r"pixel(?:Width|Height): (\d+)", out)]
+    if code or len(sides) != 2:
+        raise Refusal("This image cannot be read (damaged or unknown format).")
+    kind = "png" if p.suffix.lower() in (".png", ".gif") else "jpeg"
+    with tempfile.TemporaryDirectory() as d:
+        dest = Path(d) / f"image.{kind}"
+        resize = ["-Z", str(size)] if max(sides) > size else []
+        code, _ = run(["/usr/bin/sips", "-s", "format", kind, *resize, str(p), "--out", str(dest)], timeout=60)
+        if code or not dest.is_file():
+            raise Refusal("This image could not be converted.")
+        return base64.b64encode(dest.read_bytes()).decode(), sides
+
+
+def read_image(p):
+    if not vision:
+        raise Refusal("The current model cannot see images.")
+    data, (w, h) = shrink(p, IMAGE_SIZE)
+    result = Media(f"{p}: image {w}x{h}, attached.")
+    result.images = (data,)
+    return result
+
+
+def read_pdf(p, pages=""):
+    import pypdfium2 as pdfium  # loaded only when needed
+    if p.stat().st_size > 200_000_000:
+        raise Refusal("PDF too large (over 200 MB).")
+    try:
+        doc = pdfium.PdfDocument(p)
+    except pdfium.PdfiumError:
+        raise Refusal("This PDF cannot be opened (damaged or protected by a password).")
+    try:
+        total = len(doc)
+        m = re.fullmatch(r"\s*(\d+)\s*(?:-\s*(\d+)\s*)?", str(pages or f"1-{total}"))
+        if not m or not 1 <= int(m[1]) <= total:
+            raise Refusal(f"Invalid pages: this PDF has {total} pages. Use for example '2' or '3-5'.")
+        first, last = int(m[1]), min(int(m[2] or m[1]), total)
+        parts, images, size, nxt = [], [], 0, None
+        for n in range(first, last + 1):
+            page = doc[n - 1]
+            text = clean(page.get_textpage().get_text_bounded().replace("\r\n", "\n")).strip()
+            if len(text) < 20 and vision:  # scanned page: show it to the model
+                if len(images) == MAX_SCANS:
+                    nxt = n
+                    break
+                with tempfile.TemporaryDirectory() as d:
+                    tmp = Path(d) / "page.png"
+                    w, h = page.get_size()
+                    page.render(scale=min(SCAN_SIZE / max(w, h), 10)).to_pil().save(tmp)
+                    images.append(shrink(tmp, SCAN_SIZE)[0])
+                text = f"(scanned page: see attached image {len(images)})"
+            elif not text:
+                text = "(no text on this page)"
+            if parts and size + len(text) > MAX_OUTPUT - 500:
+                nxt = n
+                break
+            parts.append(f"--- Page {n} ---\n{text}")
+            size += len(text)
+    finally:
+        doc.close()
+    more = f"\n… (stopped here: continue with pages='{nxt}-{last}')" if nxt else ""
+    result = Media(f"{p}: PDF, {total} pages\n" + "\n".join(parts) + more)
+    result.images = tuple(images)
+    return result
+
+
+def Read(path, offset=1, limit=150, pages=""):
     p = resolve(path)
+    if p.is_file() and p.suffix.lower() in IMAGES:
+        return read_image(p)
+    if p.is_file() and p.suffix.lower() == ".pdf":
+        return read_pdf(p, pages)
     lines = load_text(p).splitlines()
     offset, limit = max(1, int(offset)), max(1, min(int(limit), 400))
     seen[p] = p.stat().st_mtime_ns
@@ -312,9 +408,10 @@ def tool(function, description, required, **params):
 
 TOOLS = [
     tool(LS, "Lists a folder.", [], path="Folder, default: current folder"),
-    tool(Read, "Reads part of a text file, with line numbers.", ["path"], path="File path",
+    tool(Read, "Reads a file: text (with line numbers), image (you will see it) or PDF.", ["path"], path="File path",
          offset={"type": "integer", "description": "First line (default 1)"},
-         limit={"type": "integer", "description": "Number of lines (default 150, max 400)"}),
+         limit={"type": "integer", "description": "Number of lines (default 150, max 400)"},
+         pages="PDF only: '2' or '3-5'"),
     tool(Search, "Finds an exact text (case-insensitive) in file contents or file names.", ["text"],
          text="Text to find", path="Folder or file to search in",
          target={"type": "string", "enum": ["content", "name"], "description": "Default: content"}),
@@ -342,5 +439,7 @@ def call(name, args):
     except (Refusal, OSError, TypeError, ValueError) as e:
         result, ok = f"ERROR: {e}", False
     if len(result) > MAX_OUTPUT:
-        result = result[:MAX_OUTPUT] + "\n… (truncated: ask for a more specific part)"
+        images = getattr(result, "images", ())
+        result = Media(result[:MAX_OUTPUT] + "\n… (truncated: ask for a more specific part)")
+        result.images = images
     return result, ok

@@ -108,6 +108,33 @@ class Tests(unittest.TestCase):
         self.assertEqual(str(main.diff_view(tools.make_diff("a\nb\n", "a\nc\n"))),
                          "    1   a\n    2 - b\n    2 + c")
 
+    def test_media(self):
+        import pypdfium2 as pdfium
+        image = self.d / "Capture d\u2019écran 10.15\u202fPM.png"
+        doc = pdfium.PdfDocument.new()
+        doc.new_page(400, 300)
+        doc.save(self.d / "scan.pdf")
+        doc[0].render(scale=5).to_pil().save(image)
+        shot = tools.Read(self.d / "Capture d'écran 10.15 PM.png")  # as the model would type it
+        self.assertEqual((len(shot.images), main.summary("Read", shot, True)), (1, "Read image 2000x1500"))
+        scan = tools.Read(self.d / "scan.pdf")
+        self.assertEqual((len(scan.images), main.summary("Read", scan, True)), (1, "Read 1 of 1 pages"))
+        with self.assertRaises(tools.Refusal):
+            tools.Read(self.d / "scan.pdf", pages="7")
+        (self.d / "bad.png").write_text("no"), (self.d / "bad.pdf").write_text("no")
+        for n in ("bad.png", "bad.pdf"):
+            self.assertFalse(tools.call("Read", {"path": self.d / n})[1])
+        dropped = str(image).replace(" ", "\\ ")
+        for line in (f"regarde {dropped}", f"'{image}' ?", f"vois @{dropped} et dis"):
+            self.assertEqual(list(main.mentioned(line)), [image], line)
+        a = agent.Agent()
+        a.messages += [agent.message("user", "q", ["x" * 900_000])]
+        self.assertLess(a.size(), 20_000)
+        with mock.patch.object(tools, "vision", False):
+            self.assertFalse(tools.call("Read", {"path": image})[1])
+            with mock.patch("http.client.HTTPConnection"):
+                self.assertNotIn("images", a.request(a.messages)[1]["messages"][1])
+
     def test_piped_input(self):
         a, b = socket.socketpair()
         r, w = os.pipe()

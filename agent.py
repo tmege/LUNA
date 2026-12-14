@@ -23,9 +23,10 @@ ABILITIES = """
 # Ce que tu sais déjà faire
 - Mémoire durable : tes notes (outil Remember) te sont redonnées à chaque nouvelle session.
 - Historique : chaque conversation est enregistrée ; l'utilisateur la reprend avec `pab7 --continue` ou `/resume`.
-- Lire, chercher, créer et modifier des fichiers ; exécuter des commandes zsh, donc aussi du code (Python, tests…), après son accord.
+- Lire des fichiers texte, des PDF (même scannés) et voir des images (captures, photos, schémas).
+- Chercher, créer et modifier des fichiers texte ; exécuter des commandes zsh, donc aussi du code (Python, tests…), après son accord.
 - Réflexion approfondie (`/think`), mode plan (shift+tab), résumé de conversation (`/compact`), consignes par dossier (fichier PAB7.md, `/init`).
-Tu ne sais pas : aller sur internet, voir ou créer des images, agir sans qu'on te parle.
+Tu ne sais pas : aller sur internet, créer des images, agir sans qu'on te parle.
 Si on te demande tes capacités ou tes améliorations possibles, pars de cette liste.
 """
 TOOL_RULES = """
@@ -71,6 +72,22 @@ def installed_models():
     return [m["name"] for m in get("/api/tags").get("models", [])]
 
 
+def can_see():
+    """Whether the current model accepts images."""
+    c = http.client.HTTPConnection(HOST, PORT, timeout=5)
+    try:
+        c.request("POST", "/api/show", json.dumps({"model": CONFIG["model"]}))
+        return "vision" in json.load(c.getresponse()).get("capabilities", [])
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    finally:
+        c.close()
+
+
+def message(role, content, images=(), **extra):
+    return {"role": role, "content": str(content), **extra, **({"images": list(images)} if images else {})}
+
+
 def start_server():
     if not server_up():
         exe = shutil.which("ollama") or "/opt/homebrew/bin/ollama"
@@ -88,6 +105,7 @@ def start_server():
             raise ModelError("Ollama is not responding. Run 'ollama serve' to see why.")
     if CONFIG["model"] not in (names := installed_models()) and CONFIG["model"] + ":latest" not in names:
         raise ModelError(f"Model not found. Run: ollama pull {CONFIG['model']}")
+    tools.vision = can_see()
 
 
 def system_message():
@@ -122,6 +140,8 @@ class Agent:
     # ----- Model -----
 
     def request(self, messages, **extra):
+        if not tools.vision:
+            messages = [{k: v for k, v in m.items() if k != "images"} for m in messages]
         body = {"model": CONFIG["model"], "messages": messages, "tools": tools.SCHEMAS, "stream": True,
                 "think": CONFIG["think"], "keep_alive": CONFIG["keep_alive"],
                 "options": {"num_ctx": CONFIG["context"], **SAMPLING[bool(CONFIG["think"])], **extra}}
@@ -199,7 +219,9 @@ class Agent:
     # ----- Conversation -----
 
     def size(self):
-        return sum(len(json.dumps(m, ensure_ascii=False)) for m in self.messages)
+        """Approximate length in characters. An image counts as about 1,500 tokens."""
+        return sum(len(json.dumps({k: v for k, v in m.items() if k != "images"}, ensure_ascii=False))
+                   + 4500 * len(m.get("images", ())) for m in self.messages)
 
     def trim(self):
         """Shortens old exchanges. Cuts well below the limit: each cut forces a slow full re-read."""
@@ -210,6 +232,8 @@ class Agent:
 
         def shorten(messages):
             for m in messages:
+                if m.pop("images", None):
+                    m["content"] += "\n(image no longer visible: read the file again if needed)"
                 if m["role"] == "tool" and len(m["content"]) > 300:
                     m["content"] = m["content"][:200] + "\n… (old result shortened)"
         shorten(self.messages[1:-6])
