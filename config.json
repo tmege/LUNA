@@ -1,7 +1,7 @@
 {
-  "modele": "qwen3.8:27b",
-  "contexte": 32768,
-  "reflexion": false,
-  "garder_en_memoire": "10m",
-  "reseau_commandes": false
+  "model": "qwen3.8:27b",
+  "context": 32768,
+  "think": false,
+  "keep_alive": "10m",
+  "command_network": false
 }

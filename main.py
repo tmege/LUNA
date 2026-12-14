@@ -1,0 +1,696 @@
+"""pab7: terminal interface."""
+import argparse
+import os
+import re
+import select
+import stat
+import sys
+import termios
+import threading
+import time
+import tty
+from pathlib import Path
+
+from prompt_toolkit import PromptSession
+from prompt_toolkit.application import Application
+from prompt_toolkit.completion import Completer, Completion
+from prompt_toolkit.filters import Condition, completion_is_selected
+from prompt_toolkit.formatted_text import FormattedText
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.layout import Layout, Window
+from prompt_toolkit.layout.controls import FormattedTextControl
+from prompt_toolkit.output import create_output
+from prompt_toolkit.renderer import Renderer
+from prompt_toolkit.styles import Style
+from rich.console import Console, Group
+from rich.live import Live
+from rich.markdown import Heading, Markdown
+from rich.padding import Padding
+from rich.panel import Panel
+from rich.rule import Rule
+from rich.segment import Segment, Segments
+from rich.table import Table
+from rich.text import Text
+
+import agent as core
+import tools
+from tools import clean
+
+ACCENT = "#d97757"
+BANNER = r"""
+██████╗  █████╗ ██████╗ ███████╗
+██╔══██╗██╔══██╗██╔══██╗╚════██║
+██████╔╝███████║██████╔╝    ██╔╝
+██╔═══╝ ██╔══██║██╔══██╗   ██╔╝
+██║     ██║  ██║██████╔╝   ██║
+╚═╝     ╚═╝  ╚═╝╚═════╝    ╚═╝""".strip("\n")
+COMMANDS = {
+    "/help": "Show commands and shortcuts",
+    "/clear": "Start a new conversation",
+    "/compact": "Summarize the conversation to free up context",
+    "/context": "Show context usage",
+    "/init": "Create a PAB7.md file with instructions for this folder",
+    "/memory": "Show saved notes",
+    "/model": "Switch model",
+    "/resume": "Resume a past conversation from this folder",
+    "/think": "Turn thinking on or off (slower, better on hard problems)",
+    "/exit": "Quit",
+}
+MODES = ["default", "accept edits", "plan"]
+SPINNER = "·✢✳✶✻✽✻✶✳✢"
+console = Console(highlight=False)
+STYLE = Style.from_dict({
+    "prompt": "bold", "bottom-toolbar": "noreverse #888888", "mode": f"noreverse bold {ACCENT}",
+    "selected": f"bold {ACCENT}", "dim": "#888888",
+    "completion-menu": "bg:default", "completion-menu.completion": "bg:default #888888",
+    "completion-menu.completion.current": f"noreverse bg:default bold {ACCENT}",
+    "completion-menu.meta.completion": "bg:default #888888",
+    "completion-menu.meta.completion.current": f"noreverse bg:default {ACCENT}",
+})
+
+
+def say(text, style="dim"):
+    console.print(Text(clean(text), style=style))
+
+
+def short(path):
+    path = str(path)
+    return "~" + path[len(str(tools.HOME)):] if path.startswith(str(tools.HOME)) else path
+
+
+# ---------- Menus and permissions ----------
+
+def menu(options, start=0):
+    """Arrow-key menu. Returns the index, or None with Esc or Ctrl-C."""
+    state = {"i": start}
+    kb = KeyBindings()
+
+    @kb.add("up")
+    def _(e):
+        state["i"] = (state["i"] - 1) % len(options)
+
+    @kb.add("down")
+    def _(e):
+        state["i"] = (state["i"] + 1) % len(options)
+
+    @kb.add("enter")
+    def _(e):
+        e.app.exit(result=state["i"])
+
+    @kb.add("escape", eager=True)
+    @kb.add("c-c")
+    @kb.add("c-d")
+    def _(e):
+        e.app.exit(result=None)
+
+    for n in range(min(len(options), 9)):
+        @kb.add(str(n + 1))
+        def _(e, n=n):
+            e.app.exit(result=n)
+
+    def render():
+        return FormattedText([("class:selected" if i == state["i"] else "",
+                               f" {'❯' if i == state['i'] else ' '} {i + 1}. {clean(o)}\n")
+                              for i, o in enumerate(options)])
+
+    termios.tcflush(sys.stdin, termios.TCIFLUSH)  # keys typed earlier must not answer for the user
+    return Application(layout=Layout(Window(FormattedTextControl(render, show_cursor=False), height=len(options),
+                                            wrap_lines=False)),
+                       key_bindings=kb, style=STYLE, erase_when_done=True).run()
+
+
+def diff_view(lines):
+    out, old, new = Text(), 0, 0
+    for l in lines:
+        l = clean(l)
+        if m := re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", l):
+            old, new = int(m[1]), int(m[2])
+            if out:
+                out.append("      …\n", "dim")
+            continue
+        if l.startswith("+"):
+            out.append(f"{new:>5} + {l[1:]}\n", "green")
+            new += 1
+        elif l.startswith("-"):
+            out.append(f"{old:>5} - {l[1:]}\n", "red")
+            old += 1
+        else:
+            out.append(f"{new:>5}   {l[1:]}\n", "dim")
+            old, new = old + 1, new + 1
+    out.rstrip()
+    return out
+
+
+def ask(kind, title, body, question, always=None, risky=False):
+    content = diff_view(body) if kind == "diff" else Text(clean(body))
+    parts = [content]
+    if risky:
+        parts.append(Text("\nWarning: this command may delete or overwrite data. No backup is made.", "bold red"))
+    console.print(Panel(Group(*parts), title=Text(clean(title).replace(str(tools.HOME), "~"), "bold"), title_align="left",
+                        border_style="red" if risky else ACCENT))
+    say(question, "bold")
+    choices = [("yes", "Yes")] + ([("always", always)] if always else []) + \
+              [("no", "No, and tell pab7 what to do differently (esc)")]
+    i = menu([c[1] for c in choices], start=len(choices) - 1 if risky else 0)
+    answer = choices[i][0] if i is not None else "no"
+    say(f"  ⎿  {'Rejected' if answer == 'no' else 'Approved'}")
+    return answer
+
+
+# ---------- Output ----------
+
+def split_blocks(text):
+    """Separates finished Markdown blocks from the one being written."""
+    pos, cut, fence = 0, 0, None
+    for line in text.splitlines(keepends=True):
+        s = line.strip()
+        pos += len(line)
+        if m := re.match(r"(`{3,}|~{3,})", s):
+            if fence is None:
+                fence = m[1]
+            elif s.startswith(fence) and not s.strip(fence[0]):
+                fence = None
+        elif not s and fence is None and line.endswith("\n"):
+            cut = pos
+    return text[:cut], text[cut:]
+
+
+class LeftHeading(Heading):
+    def __rich_console__(self, cons, options):
+        self.text.justify = "left"
+        self.text.stylize("bold")
+        yield self.text
+
+
+class LeftMarkdown(Markdown):
+    elements = {**Markdown.elements, "heading_open": LeftHeading}
+
+
+def markdown(text):
+    md = LeftMarkdown(clean(text), code_theme="ansi_dark", hyperlinks=False)
+    for token in md.parsed:  # keep the line breaks written by the model
+        for child in token.children or []:
+            if child.type == "softbreak":
+                child.type = "hardbreak"
+    return md
+
+
+def bullet(content, style="white"):
+    t = Table.grid(padding=(0, 1))
+    t.add_column(width=1)
+    t.add_column(ratio=1)
+    t.add_row(Text("⏺", style), content)
+    return t
+
+
+class Progress:
+    """Animated line: what is going on, for how long, and the text being written."""
+
+    def __init__(self, ag):
+        self.ag, self.start, self.tail, self.first, self.label, self.count = ag, time.time(), "", True, None, 0
+
+    def __rich_console__(self, cons, options):
+        if self.tail.strip():
+            body = markdown(self.tail)
+            lines = cons.render_lines(bullet(body) if self.first else Padding(body, (0, 0, 0, 2)), options, pad=False)
+            for line in lines[-max(3, cons.height - 6):]:
+                yield Segments(line)
+                yield Segment.line()
+            yield Text("")
+        t = time.time() - self.start
+        label = self.label or ("Thinking…" if self.ag.ready.is_set() else "Loading the model into memory…")
+        if not self.ag.ready.is_set() and self.label is None and t > 3:
+            label += " (can take up to a minute)"
+        info = f" ({t:.0f}s" + (f" · ↓ {self.count} tokens" if self.count else "") + " · esc to interrupt)"
+        yield Text.assemble((SPINNER[int(t * 8) % len(SPINNER)] + " " + label, ACCENT), (info, "dim"))
+
+
+class Keys:
+    """While pab7 works: Esc interrupts, other keys are kept for the next message."""
+
+    def __init__(self, on_escape):
+        self.on_escape, self.typed, self.stop = on_escape, b"", threading.Event()
+
+    def __enter__(self):
+        self.fd = sys.stdin.fileno()
+        self.saved = termios.tcgetattr(self.fd)
+        tty.setcbreak(self.fd)
+        self.thread = threading.Thread(target=self.watch, daemon=True)
+        self.thread.start()
+        return self
+
+    def watch(self):
+        while not self.stop.is_set():
+            if select.select([self.fd], [], [], 0.1)[0]:
+                data = os.read(self.fd, 4096)
+                if not data:
+                    return
+                if data == b"\x1b":
+                    self.on_escape()
+                elif not data.startswith(b"\x1b"):
+                    self.typed += data
+
+    def __exit__(self, *_):
+        self.stop.set()
+        self.thread.join()
+        termios.tcsetattr(self.fd, termios.TCSADRAIN, self.saved)
+
+
+def describe(name, args):
+    if not isinstance(args, dict):
+        return name
+    main = args.get("command") or args.get("text") or args.get("path") or args.get("note") or ""
+    main = " ".join(clean(str(main)).split())
+    return f"{name}({main[:100]}{'…' if len(main) > 100 else ''})"
+
+
+def summary(name, result, ok):
+    lines = clean(result).splitlines()
+    if not ok:
+        return lines[0]
+    if name == "Read":
+        return f"Read {len(lines) - 1} lines"
+    if name == "LS":
+        return f"Listed {len(lines) - 1} entries"
+    if name == "Search":
+        return result if result == "No results." else f"Found {len(lines)} results"
+    if name == "Bash":
+        out = lines[1:] or ["(no output)"]
+        more = [f"… +{len(out) - 8} lines"] if len(out) > 8 else []
+        head = [] if lines[0] == "Exit code 0" else [lines[0]]
+        return "\n     ".join(head + out[:8] + more)
+    if name in ("Write", "Edit") and "Previous version" in result:
+        return "Updated (previous version kept in backups)"
+    return lines[0].replace(str(tools.HOME), "~")
+
+
+class App:
+    def __init__(self):
+        self.agent = core.Agent()
+        self.typed = ""
+        self.last_interrupt = 0.0
+
+    # ----- One turn -----
+
+    def generate(self, messages, label=None):
+        """Streams an answer. Finished blocks are printed for good, the rest stays animated."""
+        progress = Progress(self.agent)
+        progress.label = label
+        text, message = "", None
+
+        def flush(block):
+            if block.strip():
+                body = markdown(block)
+                console.print(bullet(body) if progress.first else Padding(body, (0, 0, 0, 2)))
+                console.print()
+                progress.first = False
+
+        with Keys(self.agent.cancel) as keys:
+            try:
+                with Live(progress, console=console, refresh_per_second=10, transient=True):
+                    for kind, piece in self.agent.stream(messages):
+                        if kind == "done":
+                            message = piece
+                            break
+                        progress.count += 1
+                        if kind == "text" and label is None:
+                            text += piece
+                            done, text = split_blocks(text)
+                            flush(done)
+                            progress.tail = text
+            finally:
+                progress.tail = ""
+                flush(text)
+                self.typed += keys.typed.decode("utf-8", "ignore")
+        return message
+
+    def turn(self, request):
+        ag = self.agent
+        ag.cancelled = False
+        ag.messages.append({"role": "user", "content": request})
+        started = time.time()
+        try:
+            for _ in range(core.MAX_STEPS):
+                if ag.trim():
+                    say("  ⎿  Long conversation: older exchanges were shortened")
+                msg = self.generate(ag.messages)
+                ag.messages.append(msg)
+                if not msg.get("tool_calls"):
+                    if not msg["content"].strip():
+                        say("  ⎿  (empty answer, try rephrasing)")
+                    break
+                for c in msg["tool_calls"]:
+                    name, args = c["function"]["name"], c["function"].get("arguments") or {}
+                    console.print(Text.assemble(("⏺ ", "green"), (describe(name, args), "bold")))
+                    result, ok = tools.call(name, args)
+                    say("  ⎿  " + summary(name, result, ok), "dim" if ok else "red")
+                    console.print()
+                    ag.messages.append({"role": "tool", "tool_name": name, "content": result})
+            else:
+                say(f"Stopped after {core.MAX_STEPS} steps. Type 'continue' to go on.")
+            if time.time() - started > 30:
+                say(f"✻ Worked for {time.time() - started:.0f}s")
+        except tools.Rejected:
+            ag.close_turn()
+            say("  ⎿  What should pab7 do instead?")
+        except KeyboardInterrupt:
+            ag.close_turn()
+            say("  ⎿  Interrupted · What should pab7 do instead?", "red")
+        except core.ModelError as e:
+            ag.close_turn()
+            say(f"  ⎿  Model error: {e}", "red")
+        self.save()
+
+    def save(self):
+        try:
+            self.agent.save()
+        except OSError as e:
+            say(f"Could not save the conversation: {e}", "red")
+
+    # ----- Commands -----
+
+    def command(self, line):
+        name = line.split()[0]
+        ag = self.agent
+        if name in ("/exit", "/quit"):
+            raise EOFError
+        if name == "/help":
+            t = Table.grid(padding=(0, 3))
+            for k, v in COMMANDS.items():
+                t.add_row(Text(k, ACCENT), v)
+            t.add_row("", "")
+            for k, v in (("@path", "Attach a file to your message"), ("!command", "Run a shell command yourself"),
+                         ("shift+tab", "Switch mode: default, accept edits, plan"),
+                         ("esc", "Interrupt pab7"), ("ctrl+j", "New line (or \\ then enter)"),
+                         ("ctrl+c twice", "Quit")):
+                t.add_row(Text(k, ACCENT), v)
+            console.print(Padding(t, (0, 2)))
+        elif name == "/clear":
+            self.agent = core.Agent()
+            self.agent.ready.set()
+            tools.seen.clear()
+            tools.allowed_commands.clear()
+            say("  ⎿  New conversation")
+        elif name == "/context":
+            used, total = ag.tokens, core.CONFIG["context"]
+            filled = min(30, round(30 * used / total))
+            console.print(Text.assemble(("  " + "█" * filled, ACCENT), ("░" * (30 - filled), "dim"),
+                                        f"  {used:,} / {total:,} tokens ({100 * used // total}%)"))
+        elif name == "/memory":
+            say(tools.read_notes() or "No saved notes yet.", "")
+            say(f"File: {short(tools.NOTES)}")
+        elif name == "/think":
+            core.CONFIG["think"] = not core.CONFIG["think"]
+            say(f"  ⎿  Thinking {'on' if core.CONFIG['think'] else 'off'}")
+        elif name == "/model":
+            names = core.installed_models()
+            current = core.CONFIG["model"]
+            i = menu(names, names.index(current) if current in names else 0)
+            if i is not None and names[i] != current:
+                core.CONFIG["model"] = names[i]
+                ag.ready.clear()
+            say(f"  ⎿  Model: {core.CONFIG['model']} (edit config.json to change the default)")
+        elif name == "/resume":
+            found = ag.sessions()[:9]
+            if not found:
+                return say("No past conversation in this folder.")
+            i = menu([f"{p.stem[6:8]}/{p.stem[4:6]} {p.stem[9:11]}:{p.stem[11:13]}  "
+                      + " ".join(q.split())[:60] for p, q in found])
+            if i is not None:
+                self.resume(found[i][0])
+        elif name == "/compact":
+            if len(ag.messages) < 3:
+                return say("Nothing to compact yet.")
+            ag.cancelled = False
+            try:
+                msg = self.generate(ag.messages + [{"role": "user", "content":
+                    "Résume notre conversation pour pouvoir la continuer : objectif, décisions, fichiers concernés, "
+                    "ce qui reste à faire. 200 mots maximum, sans utiliser d'outil."}], label="Compacting…")
+            except KeyboardInterrupt:
+                return say("  ⎿  Interrupted", "red")
+            except core.ModelError as e:
+                return say(f"  ⎿  Model error: {e}", "red")
+            if not msg["content"].strip():
+                return say("  ⎿  No summary produced: conversation left unchanged", "red")
+            ag.messages[1:] = [{"role": "user", "content": "Résumé de notre conversation jusqu'ici :\n" + msg["content"]},
+                               {"role": "assistant", "content": "Compris, on continue."}]
+            ag.tokens = ag.size() // 3
+            self.save()
+            say("  ⎿  Conversation compacted")
+        elif name == "/init":
+            self.turn("Regarde rapidement ce dossier (liste, puis les 2 ou 3 fichiers les plus utiles), puis crée le "
+                      "fichier PAB7.md : à quoi sert le dossier, son organisation, les commandes utiles. 30 lignes "
+                      "maximum, uniquement des faits vérifiés.")
+        else:
+            say(f"Unknown command: {name}. Type /help.", "red")
+
+    def resume(self, path):
+        self.agent.resume(path)
+        self.agent.tokens = self.agent.size() // 3
+        for m in self.agent.messages[-6:]:
+            if m["role"] == "user":
+                say("> " + m["content"][:500])
+            elif m["role"] == "assistant" and m["content"].strip():
+                console.print(bullet(markdown(m["content"])))
+        say("  ⎿  Conversation resumed")
+
+    def shell(self, command):
+        """Command typed by the user: runs directly, and the output joins the conversation."""
+        try:
+            code, out = tools.run([os.environ.get("SHELL", "/bin/zsh"), "-c", command])
+        except KeyboardInterrupt:
+            return say("  ⎿  Interrupted", "red")
+        except tools.Refusal as e:
+            return say(f"  ⎿  {e}", "red")
+        say("  ⎿  " + "\n     ".join((clean(out).rstrip() or "(no output)").splitlines()), "" if code == 0 else "red")
+        self.agent.messages += [
+            {"role": "user", "content": f"J'ai exécuté : {command}\nCode {code}\n{out[:tools.MAX_OUTPUT]}"},
+            {"role": "assistant", "content": "Vu."}]
+
+    def attach(self, line):
+        """Adds the content of files mentioned with @path."""
+        extra = ""
+        for name in dict.fromkeys(re.findall(r"(?:^|\s)@(\S+)", line)):
+            path = Path(os.path.expanduser(name))
+            if not path.exists():
+                path = Path(os.path.expanduser(name.rstrip(".,;:!?)")))
+            if not path.exists():
+                continue
+            kind = "LS" if path.is_dir() else "Read"
+            try:
+                result, ok = tools.call(kind, {"path": str(path)})
+            except tools.Rejected as e:
+                result, ok = str(e), False
+            say(f"  ⎿  {short(path)}: {summary(kind, result, ok)}", "dim" if ok else "red")
+            if ok:
+                extra += f"\n\n[{path}]\n{result}"
+        return line + extra
+
+    # ----- Input -----
+
+    def session(self):
+        kb = KeyBindings()
+
+        @kb.add("enter", filter=~completion_is_selected)
+        def _(e):
+            b = e.current_buffer
+            if b.document.text_before_cursor.endswith("\\"):
+                b.delete_before_cursor()
+                b.insert_text("\n")
+            elif b.text.strip():
+                b.validate_and_handle()
+
+        @kb.add("enter", filter=completion_is_selected)
+        def _(e):
+            b = e.current_buffer
+            b.complete_state = None
+            if b.text in COMMANDS:
+                b.validate_and_handle()
+
+        @kb.add("c-j")
+        @kb.add("escape", "enter")
+        def _(e):
+            e.current_buffer.insert_text("\n")
+
+        @kb.add("s-tab")
+        def _(e):
+            tools.mode = MODES[(MODES.index(tools.mode) + 1) % len(MODES)]
+            e.app.invalidate()
+
+        def toolbar():
+            width = console.width
+            left = {"default": "? for shortcuts", "accept edits": "⏵⏵ accept edits on (shift+tab to cycle)",
+                    "plan": "⏸ plan mode on (shift+tab to cycle)"}[tools.mode]
+            state = "" if self.agent.ready.is_set() else "loading model… · "
+            right = f"{state}{core.CONFIG['model']} · {100 * self.agent.tokens // core.CONFIG['context']}% context"
+            gap = " " * max(1, width - len(left) - len(right) - 4)
+            return [("", "─" * width + "\n"), ("class:mode" if tools.mode != "default" else "", "  " + left),
+                    ("", gap + right)]
+
+        @Condition
+        def wants_menu():
+            return bool(re.search(r"^/\w*$|(^|\s)@\S*$", ps.default_buffer.document.text_before_cursor))
+
+        # Without cursor position requests, the status bar stays right under the input
+        # (prompt_toolkit would hide it, hence the InlineRenderer class).
+        output = create_output()
+        output.enable_cpr = False
+        ps = PromptSession(completer=Complete(), complete_while_typing=wants_menu, output=output, key_bindings=kb, multiline=True,
+                             bottom_toolbar=toolbar, style=STYLE, reserve_space_for_menu=11, refresh_interval=0.5,
+                             prompt_continuation="  ")
+        ps.app.renderer.__class__ = InlineRenderer
+        return ps
+
+    def banner(self):
+        console.print()
+        console.print(Text(BANNER, f"bold {ACCENT}"))
+        console.print()
+        say(f"  {core.CONFIG['model']} · runs locally · {short(os.getcwd())}")
+        say("  /help for commands · @ to attach a file · shift+tab to switch mode")
+        console.print()
+
+    def loop(self, first=""):
+        session = self.session()
+        while True:
+            if first:
+                line, first = first, ""
+                say("> " + line, "")
+            else:
+                try:
+                    console.print(Rule(style="dim"))
+                    default = clean(self.typed.replace("\x7f", "").replace("\r", "\n")).strip("\n")
+                    self.typed = ""
+                    line = session.prompt([("class:prompt", "> ")], default=default).strip()
+                except KeyboardInterrupt:
+                    if time.time() - self.last_interrupt < 2:
+                        return
+                    self.last_interrupt = time.time()
+                    say("Press ctrl+c again to exit")
+                    continue
+                except EOFError:
+                    return
+            console.print()
+            try:
+                if line == "?":
+                    self.command("/help")
+                elif re.match(r"/[a-z]+(\s|$)", line) and not os.path.exists(line.split()[0]):
+                    self.command(line)
+                elif line.startswith("!"):
+                    if line[1:].strip():
+                        self.shell(line[1:].strip())
+                else:
+                    self.turn(self.attach(line))
+            except EOFError:
+                return
+            console.print()
+
+
+class InlineRenderer(Renderer):
+    height_is_known = True
+
+
+class Complete(Completer):
+    def __init__(self):
+        self.files, self.stamp = [], 0.0
+
+    def paths(self):
+        if time.time() - self.stamp > 10:
+            self.files, end = [], time.time() + 0.3
+            for p in tools.walk(os.getcwd()):
+                self.files.append(os.path.relpath(p))
+                if len(self.files) > 3000 or time.time() > end:
+                    break
+            self.stamp = time.time()
+        return self.files
+
+    def get_completions(self, document, _event):
+        text = document.text_before_cursor
+        if re.fullmatch(r"/\w*", text):
+            for k, v in COMMANDS.items():
+                if k.startswith(text):
+                    yield Completion(k, -len(text), display_meta=v)
+        elif m := re.search(r"(?:^|\s)@(\S*)$", text):
+            found = [f for f in self.paths() if m[1].lower() in f.lower() and " " not in f]
+            for f in sorted(found, key=len)[:20]:
+                yield Completion(f, -len(m[1]))
+
+
+def headless(request):
+    """One answer on standard output, without asking anything: edits and commands are refused."""
+    ag = core.Agent()
+    ag.messages.append({"role": "user", "content": request})
+    for _ in range(core.MAX_STEPS):
+        ag.trim()
+        for kind, piece in ag.stream(ag.messages):
+            if kind == "text":
+                print(clean(piece), end="", flush=True)
+        ag.messages.append(piece)
+        if piece["content"]:
+            print()
+        if not piece.get("tool_calls"):
+            return 0
+        for c in piece["tool_calls"]:
+            name, args = c["function"]["name"], c["function"].get("arguments") or {}
+            print(f"⏺ {describe(name, args)}", file=sys.stderr)
+            try:
+                result, _ = tools.call(name, args)
+            except tools.Rejected:
+                result = ("ERROR: edits and commands are not allowed in one-shot mode (pab7 -p). "
+                          "Tell the user to open pab7 without -p to do this.")
+            ag.messages.append({"role": "tool", "tool_name": name, "content": result})
+    return 1
+
+
+def has_piped_input(with_question):
+    """With a question, only reads real pipes and files: otherwise pab7 could wait forever."""
+    if sys.stdin.isatty():
+        return False
+    mode = os.fstat(sys.stdin.fileno()).st_mode
+    return not with_question or stat.S_ISFIFO(mode) or stat.S_ISREG(mode)
+
+
+def main():
+    p = argparse.ArgumentParser(prog="pab7", description="Local personal assistant.")
+    p.add_argument("prompt", nargs="*", help="first message")
+    p.add_argument("-p", "--print", action="store_true", help="print one answer and exit")
+    p.add_argument("-c", "--continue", dest="resume", action="store_true",
+                   help="continue the last conversation from this folder")
+    p.add_argument("-r", "--resume", dest="pick", action="store_true",
+                   help="choose a past conversation from this folder")
+    args = p.parse_args()
+    request = " ".join(args.prompt)
+    if has_piped_input(bool(request)):
+        piped = sys.stdin.read().strip()
+        request = f"{request}\n\n{piped}".strip() if piped else request
+    interactive = sys.stdin.isatty() and sys.stdout.isatty() and not args.print
+    if not interactive and not request:
+        sys.exit("pab7: no question given.")
+    try:
+        core.load_config()
+        if interactive:
+            with console.status("Starting Ollama…"):
+                core.start_server()
+        else:
+            core.start_server()
+            sys.exit(headless(request))
+    except core.ModelError as e:
+        sys.exit(f"pab7: {e}")
+    except KeyboardInterrupt:
+        sys.exit(130)
+    tools.ask = ask
+    tools.show_diff = lambda lines: console.print(diff_view(lines))
+    app = App()
+    app.banner()
+    if args.resume:
+        found = app.agent.sessions()
+        app.resume(found[0][0]) if found else say("No past conversation in this folder.")
+    elif args.pick:
+        app.command("/resume")
+    threading.Thread(target=app.agent.preload, daemon=True).start()
+    app.loop(request)
+    if app.agent.file:
+        say("\nResume this session with: pab7 --continue")
+
+
+if __name__ == "__main__":
+    main()

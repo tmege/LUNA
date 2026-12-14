@@ -38,14 +38,14 @@ Ce choix repose sur la taille et les capacités annoncées, pas sur un comparati
 3. Le modèle répond, ou demande un outil. pab7 demande ton accord si nécessaire, exécute, puis renvoie le résultat.
 4. Cela se répète jusqu'à la réponse, avec 25 étapes au maximum.
 
-Le modèle n'agit jamais directement : c'est `pab7.py` qui applique les règles de sécurité.
+Le modèle n'agit jamais directement : c'est `tools.py` qui applique les règles de sécurité.
 
 ## Confidentialité
 
 - Le modèle tourne sur ton Mac. pab7 ne contacte que `127.0.0.1`.
 - Quand pab7 démarre Ollama, il désactive ses fonctions cloud (`OLLAMA_NO_CLOUD=1`). Si tu lances Ollama autrement, ce réglage ne s'applique pas.
 - Internet sert seulement à installer Ollama et à télécharger un modèle.
-- La conversation n'est pas enregistrée par pab7. Seules les notes et les sauvegardes restent sur le disque.
+- Les conversations sont enregistrées sur ton Mac, dans `memory/sessions/`, pour pouvoir les reprendre. Elles contiennent aussi le contenu des fichiers lus. Elles ne sont ni chiffrées, ni envoyées sur GitHub, et tu peux supprimer ces fichiers quand tu veux.
 
 ## Réglages
 
@@ -53,13 +53,13 @@ Dans `config.json` :
 
 | Clé | Défaut | Effet |
 |---|---|---|
-| `modele` | `qwen3.8:27b` | modèle Ollama utilisé |
-| `contexte` | `32768` | plus grand : conversations plus longues, mais plus de mémoire |
-| `reflexion` | `false` | `true` : le modèle raisonne avant de répondre, plus lentement |
-| `garder_en_memoire` | `"10m"` | délai avant de libérer la mémoire ; `"0"` pour tout de suite |
-| `reseau_commandes` | `false` | `true` : les commandes acceptées ont accès au réseau |
+| `model` | `qwen3.8:27b` | modèle Ollama utilisé |
+| `context` | `32768` | plus grand : conversations plus longues, mais plus de mémoire |
+| `think` | `false` | `true` : le modèle raisonne avant de répondre, plus lentement |
+| `keep_alive` | `"10m"` | délai avant de libérer la mémoire ; `"0"` pour tout de suite |
+| `command_network` | `false` | `true` : les commandes acceptées ont accès au réseau |
 
-`/reflexion` change ce réglage pour la session en cours.
+`/think` change ce réglage pour la session en cours.
 
 pab7 reprend les valeurs conseillées par Qwen :
 
@@ -76,15 +76,15 @@ Mac M2 Pro, 32 Go, Ollama 0.40.22, contexte de 32 768 jetons, le 14 décembre 20
 
 | Mesure | Résultat |
 |---|---|
-| Première réponse, modèle non chargé | 30 à 45 s |
+| Première réponse, modèle non chargé | 10 à 60 s, le plus souvent 30 à 55 s |
 | Début de réponse à une question courte, modèle prêt | 1 à 2 s |
 | Texte de 200 mots, sans réflexion | 35 à 45 s |
 | Vitesse d'écriture, sans réflexion | environ 9 à 13 jetons/s |
 | Vitesse d'écriture, avec réflexion (un seul essai) | environ 20 jetons/s, mais bien plus de jetons à produire |
-| Lecture d'un texte nouveau | environ 70 à 80 jetons/s, soit près d'une minute pour un long fichier |
+| Lecture d'un texte nouveau | 79 jetons/s (3 essais de 3 000 jetons) |
 | Mémoire occupée par le modèle | 18 à 19 Go, entièrement sur le GPU |
 
-En conversation, pab7 charge le modèle dès l'ouverture, pendant que tu écris. Avec `pab7 "question"`, l'attente est visible.
+En conversation, pab7 charge le modèle dès l'ouverture, pendant que tu écris. Un compteur affiche l'attente.
 
 Choix entre répondre et utiliser un outil : 26 essais corrects sur 26, sur 9 types de demandes en français.
 
@@ -92,7 +92,7 @@ Choix entre répondre et utiliser un outil : 26 essais corrects sur 26, sur 9 ty
 
 - Il peut se tromper ou inventer avec assurance : vérifie ce qui compte.
 - Il n'a pas accès à internet et ignore l'actualité récente.
-- Quand la conversation dépasse environ 70 % du contexte, pab7 abrège puis retire les échanges les plus anciens. Pour changer de sujet, utilise `/nouveau`.
+- Quand la conversation dépasse environ 70 % du contexte, pab7 abrège puis retire les échanges les plus anciens. `/compact` les résume à la place. Pour changer de sujet, utilise `/clear`.
 - Un fichier peut contenir un texte qui cherche à manipuler le modèle. Les confirmations sont là pour ça : lis-les.
 
 ## Changer de modèle
@@ -109,9 +109,9 @@ Mets ensuite `NOM` dans `config.json`. Le modèle doit porter l'étiquette « to
 
 | Problème | Solution |
 |---|---|
-| « Modèle absent » | `ollama pull qwen3.8:27b` |
-| « Ollama ne répond pas » | lancer `ollama serve` et lire l'erreur |
+| « Model not found » | `ollama pull qwen3.8:27b` |
+| « Ollama is not responding » | lancer `ollama serve` et lire l'erreur |
 | Premier message lent | normal : le modèle se charge en mémoire |
-| Mac qui rame | baisser `contexte`, ou prendre un modèle plus petit |
+| Mac qui rame | baisser `context`, ou prendre un modèle plus petit |
 | Libérer la mémoire maintenant | `ollama stop qwen3.8:27b` |
 | Voir ce qui est chargé | `ollama ps` |

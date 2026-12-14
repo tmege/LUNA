@@ -1,0 +1,2 @@
+prompt_toolkit>=3,<4
+rich>=14
