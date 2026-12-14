@@ -71,11 +71,24 @@ def to_csv(names, rows):
     return out.getvalue().encode("utf-8-sig")
 
 
-def to_xlsx(names, rows):
+def to_xlsx(tables):
+    """One sheet for each (title, column names, rows)."""
     import xlsxwriter
     out = io.BytesIO()
     book = xlsxwriter.Workbook(out, {"in_memory": True})
-    sheet = book.add_worksheet("Result")
+    used = set()
+    for title, names, rows in tables:
+        name = base = re.sub(r"[\[\]:*?/\\']", " ", title).strip()[:28] or "Result"
+        n = 2
+        while name.lower() in used:
+            name, n = f"{base} {n}", n + 1
+        used.add(name.lower())
+        fill_sheet(book, book.add_worksheet(name), names, rows)
+    book.close()
+    return out.getvalue()
+
+
+def fill_sheet(book, sheet, names, rows):
     head = book.add_format({"bold": True, "bg_color": "#DCE6F1", "bottom": 1})
     for i, name in enumerate(names):
         sheet.write_string(0, i, str(name), head)
@@ -101,8 +114,6 @@ def to_xlsx(names, rows):
     sheet.freeze_panes(1, 0)
     if rows:
         sheet.autofilter(0, 0, len(rows), len(names) - 1)
-    book.close()
-    return out.getvalue()
 
 
 def markdown_table(names, rows):

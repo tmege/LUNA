@@ -20,6 +20,7 @@ from pathlib import Path
 
 import data
 import export
+import finance
 
 BASE = Path(__file__).resolve().parent
 HOME = Path.home().resolve()
@@ -303,8 +304,8 @@ def Data(paths=(), sql="", sheet="", save_to=""):
     for p in files:
         if not p.is_file():
             raise Refusal(f"File not found: {p}")
-        if p.suffix.lower() not in data.FILES:
-            raise Refusal(f"{p.name}: only CSV, TSV and Excel files are supported.")
+        if not data.is_table(p):
+            raise Refusal(f"{p.name}: only tables are supported (CSV, TSV, Excel, FEC).")
     if not files and not sql.strip():
         raise Refusal("Give at least one file, or a calculation in sql.")
     if save_to:
@@ -321,9 +322,30 @@ def Data(paths=(), sql="", sheet="", save_to=""):
         raise Refusal(str(e))
     if save_to:
         names, rows = data.results[data.last]
-        make = export.to_csv if target.suffix.lower() == ".csv" else export.to_xlsx
-        note = save_file(target, make(names, rows), result.split("\n", 1)[1])
+        content = export.to_csv(names, rows) if target.suffix.lower() == ".csv" else export.to_xlsx([("Result", names, rows)])
+        note = save_file(target, content, result.split("\n", 1)[1])
         result += f"\nSAVED {len(rows)} rows to {target}.{note}"
+    return result
+
+
+def Accounting(operation, paths=(), save_to="", language="en", **values):
+    files = [resolve(p) for p in ([paths] if isinstance(paths, (str, Path)) else paths or [])]
+    for p in files:
+        if not data.is_table(p):
+            raise Refusal(f"{p.name}: not found, or not a table (CSV, TSV, Excel, FEC).")
+    target = resolve(save_to, writing=True) if save_to else None
+    if target and (target.suffix.lower() != ".xlsx" or target in files):
+        raise Refusal("save_to must be a new .xlsx file.")
+    finance.lang = "fr" if str(language).lower().startswith("fr") else "en"
+    try:
+        tables, notes = finance.run(operation, files, **values)
+    except data.DataError as e:
+        raise Refusal(str(e))
+    result = "\n\n".join(data.store(names, rows, 12 if len(rows) > 70 else 70, title) for title, names, rows in tables)
+    result += "".join(f"\n{n if n.startswith('WARNING') else 'NOTE ' + n}" for n in notes)
+    if target:
+        note = save_file(target, export.to_xlsx(tables), result)
+        result += f"\nSAVED {len(tables)} sheet(s) to {target}.{note}"
     return result
 
 
@@ -694,6 +716,22 @@ TOOLS = [
          sheet="Excel sheet of the first file (default: first one)",
          save_to="Only if the user wants a file: .csv or .xlsx path that receives the whole result. "
                  "Use readable column names: AS \"Montant HT\""),
+    tool(Accounting, "Accounting and finance, computed by the program. PREFER it to Data when an operation fits. "
+         "On a journal or French FEC (paths: 1 file): audit (finds mistakes), trial_balance (account = prefix), account_ledger "
+         "(account), income_statement (revenue, SIG, EBE, net result), monthly (revenue, costs and result by month), balance_sheet, ratios (working capital, payment times, margins), statements (all of these in one file), vat (by month), aged_customers, "
+         "aged_suppliers (unpaid invoices and their age at end). reconcile (paths: journal or invoices, then bank statement or "
+         "payments). Without files: loan (amount, rate, years or months, insurance), depreciation (amount, years, start = date of "
+         "use, method, end = closing date if not December), investment (flows, rate: NPV, IRR), late_fee (amount, days; rate ONLY if the user gave it), break_even (amount = fixed costs, "
+         "rate = variable costs in % of revenue), savings (amount, rate, years, monthly).", ["operation"],
+         operation={"type": "string", "enum": finance.OPERATIONS}, paths={"type": "array", "items": {"type": "string"}},
+         start="First date, 2026-01-01", end="Last date, 2026-12-31", account="Account or prefix: 512",
+         amount={"type": "number"}, rate={"type": "number", "description": "In %, per year: 4.2"}, years={"type": "number"},
+         months={"type": "number"}, days={"type": "number"}, insurance={"type": "number", "description": "% per year"},
+         residual={"type": "number"}, monthly={"type": "number"},
+         flows={"type": "array", "items": {"type": "number"}, "description": "First = investment, negative"},
+         method={"type": "string", "enum": ["linear", "declining"]}, sheet="Excel sheet of the first file",
+         language={"type": "string", "enum": ["en", "fr"], "description": "Language of the tables: the user's"},
+         save_to="Only if the user wants a file: .xlsx"),
     tool(PDF, "Creates a PDF document (report, letter, quote) from Markdown: headings, lists, tables, bold.",
          ["path", "markdown"], path="Path ending with .pdf",
          markdown="Full text. To insert the table of a Data result, write {{result N}} on its own line (N = number "

@@ -13,7 +13,9 @@ from unittest import mock
 
 import agent
 import data
+import exam
 import export
+import finance
 import main
 import tools
 import verify
@@ -480,6 +482,177 @@ class Tests(unittest.TestCase):
             self.assertFalse(main.has_piped_input(True))
         with os.fdopen(r) as pipe, mock.patch("sys.stdin", pipe):
             self.assertTrue(main.has_piped_input(True))
+
+
+    # ---------- Accounting ----------
+
+    def account(self, operation, *paths, **values):
+        """Runs an operation; returns {line name: values} of all its tables, and the text."""
+        before = data.last
+        text = tools.Accounting(operation, [str(self.d / p) for p in paths], **values)
+        return {str(r[0]): r[1:] for n in range(before + 1, data.last + 1) for r in data.results[n][1]}, text
+
+    def journal(self, name, *lines, head="Journal;Num;Date;Compte;Tiers;Piece;Libelle;Debit;Credit;Lettrage"):
+        (self.d / name).write_text("\n".join([head, *lines]), encoding="utf-8")
+
+    def test_accounting_exam_data(self):
+        """Same results as the exam, which computes them in another way."""
+        want = {**exam.simple_files(self.d), **exam.ledger_files(self.d), **exam.finance()}
+        fec, sheet = exam.FEC, {k: v[0] for k, v in want.items()}
+        income, _ = self.account("income_statement", fec, language="fr")
+        self.assertEqual([income[k][0] for k in ("Marge commerciale", "Valeur ajoutée", "Excédent brut d'exploitation (EBE)")], sheet["sig"])
+        self.assertEqual([income["RÉSULTAT NET"][0], income["Chiffre d'affaires net"][0]], sheet["net-result"] + sheet["revenue"])
+        balance, _ = self.account("balance_sheet", fec)
+        self.assertEqual(balance["TOTAL ASSETS"], balance["TOTAL EQUITY AND LIABILITIES"])
+        self.assertIn(balance["TOTAL ASSETS"][0], sheet["balance-sheet"][0])
+        march, _ = self.account("vat", fec, start="2026-03-01", end="2026-03-31")
+        self.assertEqual(list(march["2026-03"]), sheet["vat-return"])
+        unpaid, _ = self.account("aged_customers", fec, end="2026-12-31")
+        self.assertEqual([unpaid["TOTAL"][1], unpaid["over 90"][1]], sheet["aged"])
+        months, _ = self.account("monthly", fec)
+        self.assertEqual([months["TOTAL"][0], months["TOTAL"][3]], sheet["revenue"] + sheet["net-result"])
+        ratios, _ = self.account("ratios", fec, language="fr")
+        self.assertEqual([ratios["Trésorerie nette"][0]], sheet["account"])
+        _, text = self.account("reconcile", fec, "releve_banque.csv")
+        for value in sheet["reconcile"]:
+            self.assertIn(str(value), text)
+        bank, _ = self.account("reconcile", "factures.xlsx", "banque.csv")
+        self.assertEqual([bank["None"][2]] and len(want["unpaid"][1]), 4)
+        self.assertIn(str(sheet["unpaid"][0]), tools.Accounting("reconcile", [str(self.d / "factures.xlsx"), str(self.d / "banque.csv")]))
+        good, _ = self.account("audit", fec)
+        self.assertEqual(good["Problems found"][0], 0)
+        bad, text = self.account("audit", "fec_a_controler.txt")
+        self.assertEqual(bad["Problems found"][0], 5)
+        for word in want["audit"][1]:
+            self.assertRegex(text, word)
+        loan, _ = self.account("loan", amount=180000, rate=4.2, years=20)
+        self.assertEqual([loan["Monthly payment without insurance"][0], loan["Total interest"][0]], [sheet["loan"][0], sheet["loan"][1][0]])
+        self.assertEqual(loan["240"][4], 0)
+        # The same file with Data: accounts stay text, dates are dates.
+        out = tools.Data([str(self.d / fec)], "SELECT sum(debit - credit) FROM data WHERE comptenum LIKE '512%' AND ecrituredate <= DATE '2026-12-31'")
+        self.assertIn(str(sheet["account"][0]), out)
+
+    def test_finance_rules(self):
+        # Official example of the French tax administration (BOI-BIC-AMT-20-20-30), to the euro.
+        plan, _ = self.account("depreciation", amount=10000, years=10, start="2026-11-15", method="declining")
+        self.assertEqual([round(plan[str(y)][0]) for y in range(2026, 2036)], [375, 2166, 1678, 1301, 1008, 781, 673, 673, 673, 673])
+        plan, _ = self.account("depreciation", amount=24000, years=5, start="2026-04-15")
+        self.assertEqual([str(plan[y][0]) for y in ("2026", "2027", "2031")], ["3413.33", "4800.00", "1386.67"])
+        for start, years in (("2026-01-01", 3), ("2026-12-31", 7), ("2026-02-28", 1)):
+            plan, _ = self.account("depreciation", amount=1000, years=years, start=start)
+            self.assertEqual((sum(r[0] for r in plan.values()), len(plan)), (1000, years + (start != "2026-01-01")))
+        plan, _ = self.account("depreciation", amount=1200, years=2, start="2026-10-01", end="2026-06-30")
+        self.assertEqual([str(plan[y][0]) for y in ("2027", "2028", "2029")], ["450.00", "600.00", "150.00"])
+        free, _ = self.account("loan", amount=1000, rate=0, months=3, insurance=1.2)
+        self.assertEqual([str(free[k][0]) for k in ("1", "3", "Total interest", "Total insurance")], ["334.33", "334.34", "0.00", "3.00"])
+        dated, _ = self.account("loan", amount=1000, rate=5, months=13, start="2026-01-31")
+        self.assertIn("2026-02-28", dated)
+        self.assertIn("2027-02-28", dated)
+        project, _ = self.account("investment", flows=[-100, 110], rate=10)
+        self.assertEqual([project["Net present value at 10%"][0], project["Internal rate of return, %"][0]], [0, 10])
+        _, odd = self.account("investment", flows=[-100, 300, -200], rate=10)
+        self.assertIn("No single internal rate", odd)
+        late, _ = self.account("late_fee", amount=3600, rate=12.4, days=47)
+        self.assertEqual([str(v[0]) for v in late.values()], ["12.4", "57.48", "40.00", "97.48"])
+        late, text = self.account("late_fee", amount=2000, days=60, end="2026-12-14")
+        self.assertEqual([str(v[0]) for v in late.values()][:2], ["12.40", "40.77"])
+        with self.assertRaisesRegex(tools.Refusal, "Do not guess"):
+            self.account("late_fee", amount=2000, days=60, end="2031-01-01")
+        saved, _ = self.account("savings", amount=0, rate=0, years=1, monthly=50)
+        self.assertEqual(saved["Final value"][0], 600)
+        for bad in (dict(operation="loan", amount=1000), dict(operation="loan", amount="x", rate=1, months=2), dict(operation="nothing"),
+                    dict(operation="investment", flows=[], rate=8), dict(operation="break_even", amount=1, rate=100),
+                    dict(operation="depreciation", amount=1000, years=5), dict(operation="vat"), dict(operation="loan", amount="nan", rate=1, months=2),
+                    dict(operation="depreciation", amount=1000, years=5, start="soon")):
+            with self.assertRaises(tools.Refusal, msg=str(bad)):
+                tools.Accounting(**bad)
+
+    def test_journal_mistakes(self):
+        self.journal("j.csv", "VE;1;02/01/2026;411;Martin;F1;Vente;120,00;;", "VE;1;02/01/2026;706;;F1;Vente;;100,00;", "VE;1;02/01/2026;44571;;F1;Vente;;20,00;",
+                     "BQ;2;03/01/2026;530;;C1;Retrait;;50,00;", "BQ;2;03/01/2026;471;;C1;Retrait;50,00;;", "AC;5;04/01/2026;9;;;Achat;abc;10,00;")
+        found, text = self.account("audit", "j.csv")
+        for expected in ("entry 5 AC", "unknown class", "difference of -10.00", "471", "530", "missing entry number", "WARNING j.csv: 1 unreadable"):
+            self.assertIn(expected, text)
+        # Payments: lettered, partial, without a reference, in advance; a credit note.
+        self.journal("k.csv", "VE;1;02/01/2026;411;Martin;F1;;100;;A", "BQ;2;05/01/2026;411;Martin;V1;;;100;A", "VE;3;02/02/2026;411;Martin;F2;;200;;",
+                     "BQ;4;05/02/2026;411;Martin;F2;;;150;", "VE;5;02/03/2026;411;Durand;F3;;80;;", "BQ;6;05/03/2026;411;Durand;;;;100;",
+                     "VE;7;10/03/2026;411;Petit;F4;;70;;", "VE;8;11/03/2026;411;Petit;F4;avoir;;70;")
+        unpaid, text = self.account("aged_customers", "k.csv", end="2026-03-31")
+        self.assertEqual(unpaid["TOTAL"], (1, 50))
+        self.assertEqual(data.results[data.last - 2], (["Name", "Invoices", "Left to pay", "Oldest, days"], [("Martin", 1, Decimal(50), 57)]))
+        self.assertEqual((unpaid["Martin"][0], unpaid["Martin"][3]), ("F2", 50))
+        self.assertIn("Durand 20.00", text)
+        # Declaring VAT does not change the VAT of the month; amount + side columns.
+        self.journal("v.csv", "1;2026-01-10;44571;20;C", "1;2026-01-10;706;100;C", "1;2026-01-10;411;120;D", "2;2026-01-11;44566;5;D", "2;2026-01-11;512;5;C",
+                     "3;2026-01-31;44571;20;D", "3;2026-01-31;44566;5;C", "3;2026-01-31;44551;15;C", head="Num;Date;Compte;Montant;Sens")
+        self.assertEqual(self.account("vat", "v.csv")[0]["2026-01"], (20, 5, 15))
+        self.journal("other.csv", "a;1", head="Client;Montant")
+        with self.assertRaisesRegex(tools.Refusal, "not a journal"):
+            self.account("vat", "other.csv")
+
+    def test_excel_journal(self):
+        """Accounts and entries typed as numbers in Excel; other encodings and separators; no entry at all."""
+        import csv
+
+        import xlsxwriter
+        net = exam.ledger_files(self.d)["net-result"][0]
+        text = (self.d / exam.FEC).read_text(encoding="utf-8")
+        rows = list(csv.reader(text.splitlines(), delimiter="\t"))
+        with xlsxwriter.Workbook(str(self.d / "j.xlsx")) as book:
+            sheet = book.add_worksheet()
+            for i, r in enumerate(rows):
+                for j, c in enumerate(r):
+                    if i and j in (2, 3, 4, 11, 12):
+                        sheet.write_number(i, j, float(c.replace(",", ".")))
+                    else:
+                        sheet.write(i, j, c)
+        (self.d / "pipe.txt").write_text(text.replace("\t", "|").replace("Reglement", "Règlement"), encoding="cp1252")
+        (self.d / "wide.txt").write_text(text, encoding="utf-16")
+        for name in ("j.xlsx", "pipe.txt", "wide.txt"):
+            self.assertEqual([self.account("income_statement", name)[0]["NET RESULT"][0]], net, name)
+            balance, out = self.account("balance_sheet", name)
+            self.assertEqual(balance["TOTAL ASSETS"], balance["TOTAL EQUITY AND LIABILITIES"], name)
+            self.assertNotIn("WARNING", out)
+            self.assertEqual(self.account("audit", name)[0]["Problems found"][0], 0, name)
+        self.journal("empty.csv")
+        with self.assertRaises(tools.Refusal):
+            self.account("vat", "empty.csv")
+
+    def test_reconcile_cases(self):
+        self.journal("bills.csv", "F1;02/01/2026;Martin;100,00", "F2;02/01/2026;Martin;50,00", "F3;02/01/2026;Durand;70,00", "F4;02/01/2026;Petit;30,00",
+                     head="Facture;Date;Client;Montant TTC")
+        self.journal("bank.csv", "15/01/2026;VIR MARTIN;150,00", "20/02/2026;VIR DURAND;70,00", "21/01/2026;DIVERS;9,00", head="Date;Libelle;Montant")
+        out, text = self.account("reconcile", "bills.csv", "bank.csv")
+        self.assertEqual([out[k][0] for k in ("Matched one to one", "Matched in groups (to check)", "Only in bills.csv", "Only in bank.csv")], [1, 1, 1, 1])
+        self.journal("bank.csv", "04/01/2026;PRLV;-100,00", "05/01/2026;PRLV;-50,00", "05/01/2026;PRLV;-30,00", head="Date;Libelle;Montant")
+        out, text = self.account("reconcile", "bills.csv", "bank.csv")
+        self.assertEqual(out["Matched one to one"][0], 3)
+        self.assertIn("money going out", text)
+
+    def test_accounting_files(self):
+        """Several sheets in one Excel file; the sources are never modified."""
+        exam.ledger_files(self.d)
+        source = (self.d / exam.FEC).read_bytes()
+        self.account("balance_sheet", exam.FEC, language="fr", save_to=str(self.d / "bilan.xlsx"))
+        import python_calamine
+        self.assertEqual(python_calamine.CalamineWorkbook.from_path(str(self.d / "bilan.xlsx")).sheet_names, ["Actif", "Passif"])
+        self.account("statements", exam.FEC, language="fr", save_to=str(self.d / "annee.xlsx"))
+        self.assertEqual(len(python_calamine.CalamineWorkbook.from_path(str(self.d / "annee.xlsx")).sheet_names), 6)
+        self.assertEqual((self.d / exam.FEC).read_bytes(), source)
+        for wrong in ("x.csv", exam.FEC):
+            with self.assertRaises(tools.Refusal):
+                self.account("vat", exam.FEC, save_to=str(self.d / wrong))
+        tools.mode = "plan"
+        with self.assertRaises(tools.Refusal):
+            self.account("vat", exam.FEC, save_to=str(self.d / "y.xlsx"))
+        (self.d / "notes.txt").write_text("Just a text\nwithout columns\n")
+        self.assertFalse(data.is_table(self.d / "notes.txt"))
+        self.assertTrue(data.is_table(self.d / exam.FEC))
+
+    def test_exam_grading(self):
+        self.assertEqual(exam.grade("Total : **1 234,50 €**", [Decimal("1234.50")], ()), [])
+        self.assertEqual(exam.grade("Total: 1234.5", [Decimal("1234.50")], ()), [])
+        self.assertEqual(len(exam.grade("Total : 11 234,50 € et 1 234,51", [Decimal("1234.50")], ())), 1)
 
 
 if __name__ == "__main__":

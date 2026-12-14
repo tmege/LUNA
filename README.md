@@ -6,6 +6,49 @@ A personal assistant in your terminal, in the style of Claude Code, that runs en
 
 Independent project, not affiliated with Anthropic.
 
+## Features
+
+Everything below runs on your Mac. Once installed, Luna works without any connection.
+
+**Conversation**
+- Answers in the language you use; understands text, images, PDF, code, CSV, Excel and French FEC files (`@file` or drag and drop)
+- Resumes past conversations, compacts long ones, keeps notes when you ask, reads the instructions of a folder (`LUNA.md`)
+- Single answer for scripts (`luna -p`), standard input, choice of model, optional thinking
+
+**Voice**
+- Wakes up at "Luna", understands 25 European languages, answers out loud in yours (English and French voices included)
+- Can be interrupted; nothing said around her is kept
+
+**Accounting**, computed by the program and not by the model
+- Journal audit: FEC columns, balance of each entry, missing numbers, duplicates, dates, accounts, missing documents, suspense accounts, negative cash
+- Trial balance, ledger of an account with running balance
+- Income statement with the French intermediate balances (margin, value added, EBE, net result), result by month
+- Simplified balance sheet with its assets = liabilities check; working capital, payment times, margins and debt ratios
+- The whole year in one Excel file: income statement, balance sheet, ratios, months, trial balance
+- VAT by month: collected, deductible, to pay
+- Unpaid customer and supplier invoices, by name and by age
+- Bank reconciliation, and invoices against payments: by reference, by amount and date, by groups
+
+**Finance**
+- Loans with insurance and full schedule; linear and declining depreciation (French rules)
+- Net present value, internal rate of return, payback; savings; break-even; late payment penalties
+
+**Calculations and files**
+- Any question on CSV and Excel files, to the cent, with alerts on unreadable amounts, duplicates, mixed units and total lines
+- Creates CSV, Excel (several sheets) and PDF documents, without the model copying the figures
+- Detects figures without a source in an answer, has them redone, or shows them in red
+
+**Code and commands**
+- Reads, searches, writes and edits files, with a preview before each change; `/undo` and automatic backups
+- Runs commands in the macOS sandbox, without network or access to secrets
+- Finds and runs the project's tests after a change, then fixes failures
+
+**Control**
+- Four modes: `manual`, `accept edits`, `plan`, `auto`
+- Limited to the working folder; files that look like secrets are blocked
+
+**Not available**: internet search, code documentation library, image creation, electronic invoicing, tax returns, connected devices.
+
 ## Installation
 
 You need a Mac with an Apple chip (M1 or later), at least 16 GB of memory (32 GB recommended) and 12 to 25 GB of free disk space.
@@ -117,10 +160,23 @@ After a code change, Luna looks for the project's tests (npm, pytest, unittest, 
 
 Just ask: "What is the total before tax per client in sales.csv?", "Which invoices of invoices.xlsx are not in bank.csv?". You can also drag a CSV or Excel file into the window.
 
-The model chooses the calculation; [DuckDB](https://duckdb.org) does it, to the cent. Excel files are read by [Calamine](https://github.com/dimastbk/python-calamine). Both run locally. Your files are never modified.
+**On a journal.** French accounting software exports the FEC (*fichier des écritures comptables*). Put it in a folder, start `luna` there, then ask: "Check this FEC", "What is my EBE?", "How much VAT for March?", "Who has not paid me?", "Reconcile account 512 with bank.csv", "Put the balance sheet in an Excel file". Other journals work too, in CSV or Excel, if they have a date, an account, and debits and credits.
+
+| Operation | What to know |
+|---|---|
+| Journal audit | Does not replace the official test tool of the tax administration |
+| Income statement | Usual intermediate balances of the French chart of accounts; check exceptional items, whose definition changed in 2025 |
+| Balance sheet | Simplified; needs the opening entries |
+| VAT | By date of entry; for services taxed on receipts, check when VAT is due |
+| Unpaid invoices | Uses lettering, then references, then the oldest invoice first; age counted from the invoice date |
+| Reconciliation | Groups of invoices paid together are suggestions, to check |
+| Linear depreciation | By days, on a 360-day year |
+| Late penalties | Uses the rate you give, or the official default one, known for 2026 only; after that she asks you |
+
+**On any table.** The model chooses the calculation; [DuckDB](https://duckdb.org) does it, to the cent. Excel files are read by [Calamine](https://github.com/dimastbk/python-calamine). Both run locally. Your files are never modified.
 
 - **⚠ alerts**: unreadable amounts (left out of the calculation), duplicates, mixed units, "Total" lines that would be counted twice. Always read them.
-- **Raw result**: shown under `Data(…)`. If it differs from the model's sentence, the raw result is right.
+- **Raw result**: shown under `Data(…)` or `Accounting(…)`. If it differs from the model's sentence, the raw result is right.
 - **Figures without a source**: in tests, the model sometimes worked out an amount by itself, and got it wrong. Luna detects this and has it redo the calculation, once. If some remain, they are shown in red: do not use them. In voice mode, nothing is read out before this check.
 
 The calculation is exact, but the model can choose the **wrong calculation**: wrong column, missing filter, days counted instead of sales (seen in tests), VAT rounded on the total instead of per invoice. This is not certified accounting software: have your tax returns and balance sheet checked by a professional. Excel formulas are read with their last saved value.
@@ -144,7 +200,7 @@ In `manual` mode, a preview is shown before each file is created, and `/undo` ca
 
 | | |
 |---|---|
-| `main.py`, `agent.py`, `tools.py`, `data.py`, `export.py`, `verify.py`, `voice.py` | interface, dialogue with the model, tools and protections, calculations, file creation, automatic tests, voice |
+| `main.py`, `agent.py`, `tools.py`, `data.py`, `finance.py`, `export.py`, `verify.py`, `voice.py` | interface, dialogue with the model, tools and protections, calculations, accounting, file creation, automatic tests, voice |
 | `prompt.md` | the assistant's instructions |
 | `config.json` | default settings |
 | `config.local.json` | your settings: they take priority and updates keep them |
@@ -157,4 +213,10 @@ See also [the local model](docs/model.md).
 
 ```sh
 .venv/bin/python -m unittest
+```
+
+The accounting exam asks the model 29 questions on an invented company, and compares each answer with a result computed separately. It takes about 20 minutes:
+
+```sh
+.venv/bin/python exam.py
 ```

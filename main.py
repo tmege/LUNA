@@ -280,7 +280,7 @@ def running(stop):
 def describe(name, args):
     if not isinstance(args, dict):
         return name
-    main = args.get("sql") or args.get("command") or args.get("text") or args.get("path") or args.get("note") or ", ".join(map(str, args.get("paths") or []))
+    main = args.get("operation") or args.get("sql") or args.get("command") or args.get("text") or args.get("path") or args.get("note") or ", ".join(map(str, args.get("paths") or []))
     main = " ".join(clean(str(main)).split())
     return f"{name}({main[:100]}{'…' if len(main) > 100 else ''})"
 
@@ -289,7 +289,7 @@ def summary(name, result, ok):
     lines = clean(result).splitlines()
     if not ok:
         return lines[0]
-    if name == "Data":  # the exact figures are always shown, whatever the model says next
+    if name in ("Data", "Accounting"):  # the exact figures are always shown, whatever the model says next
         head = lines[1:] if lines[0].startswith("RESULT") else lines
         rows = [l for l in head if not l.startswith("WARNING")]
         more = [f"… +{len(rows) - 25} lines"] if len(rows) > 25 else []
@@ -325,7 +325,7 @@ def mentioned(line):
     found = re.findall(rf"(?:^|[ \t\n])@({word})", line)
     for quoted, bare in re.findall(rf"(?:^|[ \t\n])(?:'([^'\n]+)'|((?:/|~/){word}))", line):
         path = quoted or bare
-        if Path(path).suffix.lower() in tools.IMAGES | data.FILES | {".pdf"}:
+        if Path(path).suffix.lower() in tools.IMAGES | data.FILES | {".pdf", ".txt"}:
             found.append(path)
     for path in dict.fromkeys(found):
         for candidate in (path, re.sub(r"\\(.)", r"\1", path), path.rstrip(".,;:!?)")):
@@ -341,7 +341,7 @@ def attach(line):
         real = path.resolve()
         if not tools.inside(real, [*tools.roots, *tools.readable]):
             tools.readable.add(real)  # named by the user: no need to ask
-        kind = "LS" if path.is_dir() else "Data" if path.suffix.lower() in data.FILES else "Read"
+        kind = "LS" if path.is_dir() else "Data" if data.is_table(path) else "Read"
         try:
             result, ok = tools.call(kind, {"paths": [str(path)]} if kind == "Data" else {"path": str(path)})
         except tools.Rejected as e:
@@ -954,7 +954,7 @@ def headless(request):
             except tools.Rejected:
                 result = ("ERROR: edits and commands are not allowed in one-shot mode (luna -p). "
                           "Tell the user to open Luna without -p to do this.")
-            if name == "Data":
+            if name in ("Data", "Accounting"):
                 print("  " + summary(name, result, True), file=sys.stderr)
             ag.messages.append(core.message("tool", result, getattr(result, "images", ()), tool_name=name))
     return 1

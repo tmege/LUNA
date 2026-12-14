@@ -13,6 +13,19 @@ import export
 
 EXCEL = {".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"}
 FILES = EXCEL | {".csv", ".tsv"}
+
+
+def is_table(path):
+    """A spreadsheet, or a text file with columns such as the French FEC."""
+    if path.suffix.lower() in FILES:
+        return True
+    if path.suffix.lower() != ".txt" or not path.is_file():
+        return False
+    with open(path, "rb") as f:
+        lines = f.read(20_000).split(b"\n")[:3]
+    return any(len(lines) > 1 and lines[0].count(d) >= 2 and lines[0].count(d) == lines[1].count(d) for d in (b"\t", b"|", b";"))
+
+
 MAX_ROWS = 60  # rows of a result given to the model
 TOTAL_WORDS = re.compile(r"^\s*(sous[- ]?total|total|totaux|grand total|subtotal|report( à nouveau)?\s*$|à reporter|solde (initial|final|au))\b", re.I)
 
@@ -76,6 +89,8 @@ DATE = re.compile(r"^(\d{1,4})[/.-](\d{1,2})[/.-](\d{1,4})(?:[ T](\d{1,2}):(\d{2
 
 
 def to_date(text, month_first=False):
+    if re.fullmatch(r"(19|20)\d{6}", text.strip()):  # 20261231
+        text = f"{text.strip()[:4]}-{text.strip()[4:6]}-{text.strip()[6:]}"
     m = DATE.match(text.strip())
     if not m:
         return None
@@ -174,6 +189,10 @@ def convert(values, lines, name):
     texts = [v for v, _ in filled if isinstance(v, str)]
     notes, warnings = [], []
 
+    if re.search("date", name) and all(re.fullmatch(r"(19|20)\d{6}", t) and to_date(t) for t in texts) and len(texts) == len(filled):
+        return "DATE", [to_date(v) if v != "" else None for v in values], [], []
+    if re.match(r"(n_|num_|numero_|no_)?(compte|comptenum|compauxnum|account|siret|siren|iban)(_number|_no|_num)?(_\d+)?$", name):
+        return "VARCHAR", [None if v == "" else str(int(v) if isinstance(v, Decimal) and v == int(v) else v) for v in values], ["text (codes)"], []
     dates = sum(isinstance(v, datetime.date) or (isinstance(v, str) and bool(DATE.match(v))) for v, _ in filled)
     if dates >= 0.8 * len(filled):
         month_first = any((m := DATE.match(t)) and len(m[1]) < 3 and int(m[2]) > 12 for t in texts) and not any(
@@ -315,10 +334,19 @@ last = 0  # number of the last result; never reused, even in a resumed conversat
 MAX_EXPORT = 100_000
 
 
+def store(names, rows, limit=MAX_ROWS, title=""):
+    """Numbers a result, so that files and documents can use it, and returns its text."""
+    global last
+    last += 1
+    results[last] = list(names), list(rows)
+    more = f"\n… {len(rows)} rows in total, {limit} shown" if len(rows) > limit else ""
+    table = "\n".join(" | ".join(r) for r in [list(names)] + [[show(v) for v in r] for r in rows[:limit]])
+    return f"RESULT {last}\n" + (f"{title}\n" if title else "") + table + more
+
+
 def query(paths, sql="", sheet=""):
     """Runs one SELECT on the files, as tables data, data2, data3…"""
     import duckdb
-    global last
     con = duckdb.connect(config={"python_enable_replacements": "false"})
     try:
         con.execute("SET autoinstall_known_extensions=false; SET autoload_known_extensions=false; "
@@ -355,11 +383,7 @@ def query(paths, sql="", sheet=""):
             timer.cancel()
         if len(rows) > MAX_EXPORT:
             raise DataError(f"Result too large (over {MAX_EXPORT} rows): filter or aggregate.")
-        last += 1
-        results[last] = names, rows
-        more = f"\n… {len(rows)} rows in total, {MAX_ROWS} shown" if len(rows) > MAX_ROWS else ""
-        table = "\n".join(" | ".join(r) for r in [names] + [[show(v) for v in r] for r in rows[:MAX_ROWS]])
-        return f"RESULT {last}\n" + table + more + alert
+        return store(names, rows) + alert
     finally:
         con.close()
 
@@ -392,19 +416,22 @@ def sources(messages):
     found = [m["content"] for m in messages if m["role"] in ("tool", "user")]
     for m in messages:
         for c in m.get("tool_calls", []):
-            sql = str((c["function"].get("arguments") or {}).get("sql", ""))
+            args = c["function"].get("arguments") or {}
+            sql = str(args.get("sql", ""))
             found += [n for n in re.findall(r"\d+(?:\.\d+)?", sql) if Decimal(n) <= 100]
+            if c["function"].get("name") == "Accounting":
+                found.append(str([v for k, v in args.items() if k != "paths"]))
     return found
 
 
 def used(messages):
-    return any(m.get("tool_name") == "Data" for m in messages)
+    return any(m.get("tool_name") in ("Data", "Accounting") for m in messages)
 
 
 def redo(amounts):
     """Message sent back to the model when it states figures it did not calculate."""
     return (f"[Automatic check] These amounts come from no calculation or file: {' · '.join(amounts[:8])}. "
-            "Do not keep them. Do the calculation with the Data tool, then give the complete corrected answer again, "
+            "Do not keep them. Do the calculation with the Data or Accounting tool, then give the complete corrected answer again, "
             "in the same language as before.")
 
 
