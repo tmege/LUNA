@@ -49,6 +49,33 @@ ln -s "$PWD/bin/pab7" ~/.local/bin/pab7
 | `/add-dir dossier` | l'autoriser à travailler aussi dans un autre dossier |
 | Ctrl+J | nouvelle ligne |
 
+## Voix
+
+Installation, une seule fois (environ 750 Mo à télécharger) :
+
+```sh
+uv pip install --python .venv/bin/python -r requirements-voice.txt
+pab7 --setup-voice
+```
+
+Ensuite, `/voice` dans une conversation, ou `pab7 --voice` :
+
+- « **Pabby**, quelle heure est-il ? » d'une traite, ou « Pabby », un signal sonore, puis ta demande.
+- Après une réponse, tu as 7 secondes pour enchaîner sans redire son nom.
+- « **Pabby, stop** » l'interrompt. « Pabby, bonne nuit » ou Échap quitte le mode vocal et ferme le micro.
+
+La première fois, macOS demande l'accès au micro pour ton terminal.
+
+**Confidentialité.** Quand le mode vocal est actif, tout ce qui se dit près du micro est transcrit sur ton Mac, pour y chercher « Pabby ». Le reste est oublié aussitôt : ni son, ni texte enregistré. Les demandes adressées à PAB7 sont gardées avec la conversation, comme un message tapé.
+
+**Sécurité.** PAB7 ne reconnaît pas qui parle. Le mode vocal repasse donc en `manual`, et les autorisations se donnent au clavier. Il peut toutefois lire à voix haute les fichiers du dossier de travail.
+
+**Limites.** « Pabby » n'est pas un vrai mot : il est reconnu par ses transcriptions voisines (Baby, Paby, Fabi…, liste `VARIANTS` dans `voice.py`). Une phrase qui commence par « Baby » le réveille donc aussi. Avec les haut-parleurs du Mac, l'interrompre pendant qu'il parle est moins fiable qu'avec un casque.
+
+Dans `config.json` : `wake_word` change le mot, `voice` change la voix (`fr_FR-tom-medium`, `fr_FR-upmc-medium`, `fr_FR-siwis-medium`…, à télécharger avec `pab7 --setup-voice`).
+
+Briques : [onnx-asr](https://github.com/istupakov/onnx-asr) avec Parakeet v3 (écoute), Silero (détection de parole), [Piper](https://github.com/OHF-Voice/piper1-gpl) (voix).
+
 ## Dossier de travail
 
 PAB7 travaille dans le dossier où il est lancé. Ailleurs, il demande : une fois, ou pour toute la session. Pour lui ouvrir un autre dossier en lecture et en écriture : `/add-dir ~/Documents/Compta`, ou `pab7 --add-dir ~/Documents/Compta`. Un fichier que tu joins avec `@` ou que tu glisses est lu sans question.
@@ -80,9 +107,9 @@ Le modèle choisit le calcul ; c'est [DuckDB](https://duckdb.org) qui le fait, a
 
 - **Alertes ⚠** : montants illisibles (ignorés dans le calcul), doublons, unités mélangées, lignes « Total » qui seraient comptées deux fois. Lis-les toujours.
 - **Résultat brut** : il s'affiche sous `Data(…)`. En cas de différence avec la phrase du modèle, c'est lui qui compte.
-- **Alerte rouge** : un montant de la réponse ne vient d'aucun calcul ni fichier.
+- **Chiffres sans source** : en test, le modèle a parfois calculé un montant de tête, et faux. PAB7 le détecte et lui fait refaire le calcul, une fois. S'il en reste, ils sont signalés en rouge : ne les utilise pas. En mode vocal, rien n'est lu avant ce contrôle.
 
-Le calcul est exact, mais le modèle peut choisir le **mauvais calcul** : mauvaise colonne, filtre oublié, TVA arrondie au total et non par facture. Ce n'est pas un logiciel de comptabilité certifié : fais valider les déclarations et le bilan. Dans un Excel, les formules sont lues avec leur dernière valeur enregistrée.
+Le calcul est exact, mais le modèle peut choisir le **mauvais calcul** : mauvaise colonne, filtre oublié, jours comptés à la place des ventes (vu en test), TVA arrondie au total et non par facture. Ce n'est pas un logiciel de comptabilité certifié : fais valider les déclarations et le bilan. Dans un Excel, les formules sont lues avec leur dernière valeur enregistrée.
 
 ## Créer des fichiers
 
@@ -102,7 +129,7 @@ Un aperçu s'affiche avant chaque création, et `/undo` l'annule. Un fichier rem
 
 | | |
 |---|---|
-| `main.py`, `agent.py`, `tools.py`, `data.py`, `export.py`, `verify.py` | interface, dialogue avec le modèle, outils et protections, calculs, création de fichiers, tests automatiques |
+| `main.py`, `agent.py`, `tools.py`, `data.py`, `export.py`, `verify.py`, `voice.py` | interface, dialogue avec le modèle, outils et protections, calculs, création de fichiers, tests automatiques, voix |
 | `prompt.md` | les consignes de l'assistant |
 | `config.json` | modèle et réglages |
 | `memory/`, `backups/` | notes, conversations et sauvegardes ; jamais versionnés |

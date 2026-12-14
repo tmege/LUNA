@@ -15,6 +15,7 @@ import data
 import main
 import tools
 import verify
+import voice
 
 
 # pab7 can run these tests itself, inside its own sandbox, which cannot contain another one.
@@ -351,6 +352,50 @@ class Tests(unittest.TestCase):
         with mock.patch.object(tools, "command_network", True), self.assertRaises(tools.Rejected):
             tools.Bash("echo network")
         self.assertEqual(f.read_text(), "x")
+
+    def test_voice_words(self):
+        for text, rest in (("Pabby, quelle heure est-il ?", "Quelle heure est-il ?"), ("Baby.", ""), ("Fabi, stop.", "Stop."),
+                           ("Et Paby, lis le fichier", "Lis le fichier"), ("Epabi lis ça", "Lis ça"), ("Паби, стоп", "Стоп"),
+                           ("Papy, viens manger.", None), ("Le bébé a dormi", None), ("Il est où Pabby ?", None),
+                           ("Pas besoin, merci", None), ("", None)):
+            self.assertEqual(voice.after_wake(text, "Pabby"), rest, text)
+        self.assertEqual(voice.after_wake("Hey Jarvis, allume", "jarvis"), "Allume")
+        self.assertTrue(voice.is_order("Стоп.", voice.STOP) and voice.is_order("Arrête !", voice.STOP))
+        self.assertFalse(voice.is_order("Arrête la musique", voice.STOP))
+        self.assertEqual(voice.to_speech("**Total** : 12 500,50 € 😺\n| a | b |\n- PAB7"), "Total : 12500 euros 50 Pabby")
+        self.assertEqual(voice.sentences("Bonjour. Il est 12.5 h"), ("Bonjour. ", "Il est 12.5 h"))
+
+    def test_voice_conversation(self):
+        mouth = mock.Mock(talking=False, ended=0.0, spoken="")
+        talk = voice.Conversation(mock.Mock(), mouth, "pabby")
+        said = lambda text, t=100.0: talk.request(voice.Heard(text, t, t + 1))
+        self.assertIsNone(said("Quelle heure est-il ?"))
+        self.assertEqual(said("Pabby, bonjour"), "Bonjour")
+        talk.open_until = 105.0
+        self.assertEqual(said("Et demain ?"), "Et demain ?")  # follow-up without the wake word
+        self.assertIsNone(said("Et demain ?", 106.0))
+        mouth.talking, mouth.spoken = True, "Je suis Pabby, ton assistant."
+        self.assertIsNone(said("Pabby, ton assistant"))  # its own voice
+        self.assertIsNone(said("Et demain ?"))  # the television, while it talks
+        self.assertEqual(said("Pabby, stop"), "Stop")
+
+    def test_invented_figures(self):
+        """Figures stated without a calculation are redone, and not spoken before that."""
+        app = main.App()
+        app.mouth = mock.Mock()
+        say = lambda t: {"role": "assistant", "content": t}
+        calc = {"role": "assistant", "content": "", "tool_calls": [
+            {"function": {"name": "Data", "arguments": {"sql": "SELECT 1000.5 + 234"}}}]}
+        for answers, spoken in (([calc, say("Total 9 999,00 €"), calc, say("Total 1 234,50 €")], "Total 1 234,50 €"),
+                                ([calc, say("Total 9 999,00 €"), say("Total 8 888,00 €")], "Total 8 888,00 €")):
+            app.agent = agent.Agent()
+            app.mouth.reset_mock()
+            todo = iter(answers)
+            with mock.patch.object(app, "generate", lambda m: dict(next(todo))), main.console.capture() as out:
+                app.turn("total ?")
+            self.assertEqual(app.mouth.say.call_args_list[0], mock.call(spoken))
+            self.assertIsNone(next(todo, None))
+            self.assertEqual("check before use" in out.get(), "8 888" in spoken)
 
     def test_piped_input(self):
         a, b = socket.socketpair()

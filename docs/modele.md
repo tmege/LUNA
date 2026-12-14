@@ -42,7 +42,7 @@ Ce choix repose sur la taille et les capacités annoncées, pas sur un comparati
 ## Comment ça marche
 
 1. `pab7` vérifie qu'Ollama répond sur `127.0.0.1:11434`, et le démarre sinon.
-2. Il envoie les consignes (`prompt.md`), tes notes, la conversation et la liste des outils.
+2. Il envoie les consignes (`prompt.md`), puis un premier échange avec la date, le dossier et tes notes. Ta question prolonge cet échange : Ollama n'a donc rien à relire.
 3. Le modèle répond, ou demande un outil. pab7 demande ton accord si nécessaire, exécute, puis renvoie le résultat.
 4. Cela se répète jusqu'à la réponse, avec 25 étapes au maximum.
 
@@ -85,7 +85,9 @@ Mac M2 Pro, 32 Go, Ollama 0.40.22, contexte de 32 768 jetons, le 14 décembre 20
 | Mesure | Résultat |
 |---|---|
 | Première réponse, modèle non chargé | 10 à 60 s, le plus souvent 30 à 55 s |
-| Début de réponse à une question courte, modèle prêt | 1 à 2 s |
+| Premier mot d'une réponse, une fois PAB7 ouvert | environ 0,7 s |
+| Ouverture, modèle déjà chargé | 1 à 6 s |
+| Voix : de la fin de ta phrase à la réponse parlée | environ 2,5 s (voix de synthèse en test) |
 | Texte de 200 mots, sans réflexion | 35 à 45 s |
 | Vitesse d'écriture, sans réflexion | environ 9 à 13 jetons/s |
 | Vitesse d'écriture, avec réflexion (un seul essai) | environ 20 jetons/s, mais bien plus de jetons à produire |

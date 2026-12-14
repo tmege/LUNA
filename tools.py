@@ -660,6 +660,7 @@ TOOLS = [
     tool(Data, "Exact calculations (DuckDB). Use it for EVERY total, average, VAT, comparison or amount, never Bash, "
          "Python or mental arithmetic. First call without sql: shows columns, types and warnings. Then with sql: one "
          "SELECT on tables data, data2… (one per file). French amounts and dates are already converted. "
+         "One row is one record (sale, invoice, expense): count them with count(*), never with distinct dates. "
          "Without files, it is a calculator: SELECT 1280 * 0.20.", [],
          paths={"type": "array", "items": {"type": "string"}, "description": "CSV or Excel files"},
          sql="DuckDB SELECT. Example: SELECT client, sum(montant_ht) FROM data GROUP BY ALL ORDER BY 2 DESC",

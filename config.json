@@ -3,5 +3,7 @@
   "context": 32768,
   "think": false,
   "keep_alive": "2h",
-  "command_network": false
+  "command_network": false,
+  "wake_word": "pabby",
+  "voice": "fr_FR-tom-medium"
 }

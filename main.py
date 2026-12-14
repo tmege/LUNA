@@ -37,6 +37,7 @@ import agent as core
 import data
 import tools
 import verify
+import voice
 from tools import clean
 
 ACCENT = "#8b5cf6"
@@ -47,6 +48,7 @@ BANNER = r"""
 ██╔═══╝ ██╔══██║██╔══██╗   ██╔╝
 ██║     ██║  ██║██████╔╝   ██║
 ╚═╝     ╚═╝  ╚═╝╚═════╝    ╚═╝""".strip("\n")
+DICTATED = "\n\n[Message dicté à la voix"
 COMMANDS = {
     "/help": "Show commands and shortcuts",
     "/add-dir": "Let pab7 work in another folder too: /add-dir <folder>",
@@ -61,6 +63,7 @@ COMMANDS = {
     "/think": "Turn thinking on or off (slower, better on hard problems)",
     "/undo": "Undo pab7's last file edit",
     "/verify": "Automatic tests after code edits: on, off, or a command to use here",
+    "/voice": "Talk with pab7 hands-free: say its name, then your request",
     "/exit": "Quit",
 }
 SPINNER = "·✢✳✶✻✽✻✶✳✢"
@@ -362,15 +365,23 @@ class App:
         self.typed = ""
         self.last_interrupt = 0.0
         self.verify = True
+        self.mouth = None  # speaks the answers in voice mode
         tools.suspicious = self.suspicious
 
     # ----- One turn -----
+
+    def interrupt(self):
+        self.agent.cancel()
+        if self.mouth:
+            self.mouth.stop()
 
     def generate(self, messages, label=None):
         """Streams an answer. Finished blocks are printed for good, the rest stays animated."""
         progress = Progress(self.agent)
         progress.label = label
         text, message = "", None
+        # After a calculation, nothing is spoken before its figures are checked: see turn().
+        aloud = self.mouth if not data.used(self.agent.messages) else None
 
         def flush(block):
             if block.strip():
@@ -379,7 +390,7 @@ class App:
                 console.print()
                 progress.first = False
 
-        with Keys(self.agent.cancel) as keys:
+        with Keys(self.interrupt) as keys:
             try:
                 with Live(progress, console=console, refresh_per_second=10, transient=True):
                     for kind, piece in self.agent.stream(messages):
@@ -389,12 +400,16 @@ class App:
                         progress.count += 1
                         if kind == "text" and label is None:
                             text += piece
+                            if aloud:
+                                self.mouth.feed(piece)
                             done, text = split_blocks(text)
                             flush(done)
                             progress.tail = text
             finally:
                 progress.tail = ""
                 flush(text)
+                if aloud:
+                    self.mouth.flush()
                 self.typed += (Keys.late + keys.typed).decode("utf-8", "ignore")
                 Keys.late = b""
         return message
@@ -403,7 +418,7 @@ class App:
         ag = self.agent
         ag.cancelled = False
         ag.messages.append(core.message("user", request, images))
-        started, edits, fixes = time.time(), len(tools.changes), 0
+        started, edits, fixes, redone = time.time(), len(tools.changes), 0, False
         try:
             for _ in range(core.MAX_STEPS):
                 if ag.trim():
@@ -413,7 +428,16 @@ class App:
                 if not msg.get("tool_calls"):
                     if not msg["content"].strip():
                         say("  ⎿  (empty answer, try rephrasing)")
-                    self.check_figures(msg["content"])
+                    unknown = self.suspicious(msg["content"])
+                    if unknown and not redone:
+                        redone = True
+                        say(f"  ⎿  Figures without a calculation ({' · '.join(unknown[:4])}): asking pab7 to redo them", "red")
+                        console.print()
+                        ag.messages.append(core.message("user", data.redo(unknown)))
+                        continue
+                    if self.mouth and data.used(ag.messages):
+                        self.mouth.say(msg["content"])
+                    self.check_figures(unknown)
                     report = self.check(tools.changes[edits:], fixes)
                     if not report:
                         break
@@ -444,13 +468,14 @@ class App:
 
     def suspicious(self, text):
         """After a calculation, lists the amounts that do not come from it."""
-        msgs = [m for m in self.agent.messages if m.get("content") != text]
-        return data.unverified(text, data.sources(msgs)) if any(m.get("tool_name") == "Data" for m in msgs) else []
+        msgs = [m for m in self.agent.messages if m.get("content") != text and not m.get("content", "").startswith("[Contrôle")]
+        return data.unverified(text, data.sources(msgs)) if data.used(msgs) else []
 
-    def check_figures(self, answer):
-        unknown = self.suspicious(answer)
+    def check_figures(self, unknown):
         if unknown:
             say(f"  ⚠ Not found in any calculation or file, check before use: {' · '.join(unknown[:8])}", "bold red")
+            if self.mouth:
+                self.mouth.say("Attention, un montant n'est pas vérifié. Regarde l'écran.")
 
     def check(self, edits, fixes):
         """Runs the project's tests after code edits. Returns what the model must fix, or None."""
@@ -499,6 +524,109 @@ class App:
             self.agent.save()
         except OSError as e:
             say(f"Could not save the conversation: {e}", "red")
+
+    # ----- Voice -----
+
+    def talk(self):
+        """Hands-free conversation, until Esc or a goodbye."""
+        wake = str(core.CONFIG["wake_word"]).capitalize()
+        ears = None
+        normal_ask, normal_mode = tools.ask, tools.mode
+        try:
+            with console.status("Waking up the ears and the voice…"):
+                self.mouth = voice.Mouth(core.CONFIG["voice"])
+                ears = voice.Ears()
+                ears.ready.wait()
+            if ears.error:
+                raise voice.VoiceError(ears.error)
+
+            def ask_aloud(*args, **kwargs):
+                self.mouth.say("J'ai besoin de ton accord à l'écran.")
+                return normal_ask(*args, **kwargs)
+            tools.ask, tools.mode = ask_aloud, "manual"  # anyone in the room can talk: edits always need the keyboard
+            talk = voice.Conversation(ears, self.mouth, wake)
+            say(f'  ⎿  Voice mode · say "{wake}", then your request · "{wake}, stop" to interrupt · esc to leave')
+            say("     Everything stays on this Mac, nothing is recorded. Permissions are given on the keyboard.")
+            request = None
+            while True:
+                if request is None:
+                    request = self.hear(talk, wake)
+                if request is None or voice.is_order(request, voice.LEAVE):
+                    break
+                if voice.is_order(request, voice.STOP):
+                    request = None
+                elif not request:
+                    voice.chime()
+                    talk.stay_open(8)
+                    request = None
+                else:
+                    request = self.answer(talk, request)
+        except (ImportError, voice.VoiceError, OSError) as e:
+            say(f"  ⎿  Voice is not available: {e}", "red")
+            say("     To install it: see the README, then run pab7 --setup-voice")
+        except KeyboardInterrupt:
+            pass
+        finally:
+            tools.ask, tools.mode = normal_ask, normal_mode
+            if self.mouth:
+                self.mouth.stop()
+            if ears:
+                ears.close()
+            self.mouth = None
+        say("  ⎿  Voice mode off, the microphone is closed")
+
+    def hear(self, talk, wake):
+        """Waits for a sentence meant for pab7. None when the user leaves with Esc."""
+        left, start = threading.Event(), time.time()
+
+        class Status:
+            def __rich_console__(self, cons, options):
+                if time.time() - start > 5 and talk.ears.level == 0:
+                    yield Text("● No sound from the microphone. Allow it for this terminal: System Settings > "
+                               "Privacy & Security > Microphone, then restart the terminal", "bold red")
+                elif talk.ears.hearing:
+                    yield Text("● Hearing…", f"bold {ACCENT}")
+                elif time.time() < talk.open_until:
+                    yield Text("● I'm listening, go ahead", f"bold {ACCENT}")
+                else:
+                    yield Text(f'○ Say "{wake}" · esc to leave', "dim")
+        with Keys(left.set), Live(Status(), console=console, refresh_per_second=8, transient=True):
+            while not left.is_set():
+                if talk.ears.error:
+                    raise voice.VoiceError(talk.ears.error)
+                request = talk.next()
+                if request is not None:
+                    return request
+        return None
+
+    def answer(self, talk, request):
+        """Answers aloud. Returns the new request when the user interrupts with one."""
+        console.print(Rule(style="dim"))
+        say("🎙 " + request, "")
+        console.print()
+        self.mouth.start()
+        talk.open_until = 0.0
+        finished, interruption = threading.Event(), []
+
+        def watch():
+            while not finished.is_set():
+                heard = talk.next()
+                if heard is not None:
+                    interruption.append(heard)
+                    self.interrupt()
+                    return
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+        self.turn(f"{request}{DICTATED}. Heure actuelle, fiable : {time.strftime('%H h %M')}. La transcription peut "
+                  "contenir des erreurs. Ta réponse sera lue à voix haute : phrases courtes, sans liste, tableau ni mise "
+                  "en forme. Une à trois phrases suffisent, sauf si on te demande un récit, une recette ou des détails.]")
+        with Keys(self.mouth.stop):
+            self.mouth.wait()
+        finished.set()
+        watcher.join()
+        console.print()
+        talk.stay_open()
+        return interruption[0] if interruption else None
 
     # ----- Commands -----
 
@@ -549,6 +677,8 @@ class App:
                 ag.messages += [core.message("user", f"[Tu peux maintenant travailler aussi dans {path}]"),
                                 core.message("assistant", "Compris.")]
             say(f"  ⎿  pab7 can now read and write in {short(path)} until you quit")
+        elif name == "/voice":
+            self.talk()
         elif name == "/mode":
             rest = line[len(name):].strip()
             if rest not in tools.MODES:
@@ -601,7 +731,7 @@ class App:
             if i is not None:
                 self.resume(found[i][0])
         elif name == "/compact":
-            if len(ag.messages) < 3:
+            if len(ag.messages) <= core.HEAD:
                 return say("Nothing to compact yet.")
             ag.cancelled = False
             try:
@@ -614,7 +744,7 @@ class App:
                 return say(f"  ⎿  Model error: {e}", "red")
             if not msg["content"].strip():
                 return say("  ⎿  No summary produced: conversation left unchanged", "red")
-            ag.messages[1:] = [{"role": "user", "content": "Résumé de notre conversation jusqu'ici :\n" + msg["content"]},
+            ag.messages[core.HEAD:] = [{"role": "user", "content": "Résumé de notre conversation jusqu'ici :\n" + msg["content"]},
                                {"role": "assistant", "content": "Compris, on continue."}]
             ag.tokens = ag.size() // 3
             self.save()
@@ -629,9 +759,9 @@ class App:
     def resume(self, path):
         self.agent.resume(path)
         self.agent.tokens = self.agent.size() // 3
-        for m in self.agent.messages[-6:]:
+        for m in self.agent.messages[core.HEAD:][-6:]:
             if m["role"] == "user":
-                say("> " + m["content"][:500])
+                say("> " + m["content"].split(DICTATED)[0][:500])
             elif m["role"] == "assistant" and m["content"].strip():
                 console.print(bullet(markdown(m["content"])))
         say("  ⎿  Conversation resumed")
@@ -701,7 +831,7 @@ class App:
         output = create_output()
         output.enable_cpr = False
         ps = PromptSession(completer=Complete(), complete_while_typing=wants_menu, output=output, key_bindings=kb, multiline=True,
-                             bottom_toolbar=toolbar, style=STYLE, reserve_space_for_menu=15, refresh_interval=0.5,
+                             bottom_toolbar=toolbar, style=STYLE, reserve_space_for_menu=16, refresh_interval=0.5,
                              prompt_continuation="  ")
         ps.app.renderer.__class__ = InlineRenderer
         return ps
@@ -783,22 +913,33 @@ class Complete(Completer):
 
 
 def headless(request):
-    """One answer on standard output, without asking anything: edits and commands are refused."""
-    ag = core.Agent()
+    """One answer on standard output, without asking anything: what needs a permission is refused."""
+    ag, redone = core.Agent(), False
     ag.messages.append(core.message("user", *attach(request)))
     for _ in range(core.MAX_STEPS):
         ag.trim()
+        hold = data.used(ag.messages)  # figures are checked before being printed
         for kind, piece in ag.stream(ag.messages):
-            if kind == "text":
+            if kind == "text" and not hold:
                 print(clean(piece), end="", flush=True)
-        ag.messages.append(piece)
-        if piece["content"]:
+        if piece["content"] and not hold:
             print()
         if not piece.get("tool_calls"):
-            if any(m.get("tool_name") == "Data" for m in ag.messages):
-                if unknown := data.unverified(piece["content"], data.sources(ag.messages[:-1])):
-                    print(f"WARNING: not found in any calculation or file: {' · '.join(unknown)}", file=sys.stderr)
+            unknown = data.unverified(piece["content"], data.sources(
+                m for m in ag.messages if not m["content"].startswith("[Contrôle"))) if hold else []
+            if unknown and not redone:
+                redone = True
+                print(f"Figures without a calculation, asking again: {' · '.join(unknown)}", file=sys.stderr)
+                ag.messages += [piece, core.message("user", data.redo(unknown))]
+                continue
+            if hold:
+                print(clean(piece["content"]))
+            if unknown:
+                print(f"WARNING: not found in any calculation or file: {' · '.join(unknown)}", file=sys.stderr)
             return 0
+        if hold and piece["content"]:
+            print(clean(piece["content"]), file=sys.stderr)
+        ag.messages.append(piece)
         for c in piece["tool_calls"]:
             name, args = c["function"]["name"], c["function"].get("arguments") or {}
             print(f"⏺ {describe(name, args)}", file=sys.stderr)
@@ -831,6 +972,8 @@ def main():
                    help="choose a past conversation from this folder")
     p.add_argument("--add-dir", action="append", default=[], metavar="FOLDER",
                    help="another folder pab7 can work in (can be repeated)")
+    p.add_argument("--voice", action="store_true", help="start in hands-free voice mode")
+    p.add_argument("--setup-voice", action="store_true", help="download the voice models (once)")
     p.add_argument("--mode", choices=["manual", "accept-edits", "plan", "auto"], default="manual",
                    help="what pab7 may do without asking (default: manual)")
     args = p.parse_args()
@@ -840,6 +983,12 @@ def main():
         if not path.is_dir() or tools.is_secret(path):
             sys.exit(f"pab7: cannot use this folder: {folder}")
         tools.roots.append(path)
+    if args.setup_voice:
+        core.load_config()
+        try:
+            return voice.setup(core.CONFIG["voice"])
+        except ImportError:
+            sys.exit("pab7: install the voice packages first (requirements-voice.txt, see the README)")
     request = " ".join(args.prompt)
     if has_piped_input(bool(request)):
         piped = sys.stdin.read().strip()
@@ -870,7 +1019,10 @@ def main():
         app.resume(found[0][0]) if found else say("No past conversation in this folder.")
     elif args.pick:
         app.command("/resume")
+    app.agent.loading = True
     threading.Thread(target=app.agent.preload, daemon=True).start()
+    if args.voice:
+        app.command("/voice")
     app.loop(request)
     if app.agent.file:
         say("\nResume this session with: pab7 --continue")

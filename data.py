@@ -326,7 +326,7 @@ def query(paths, sql="", sheet=""):
             warnings = [w.replace(INCLUDED, "they ARE COUNTED in this result") for w in warnings]
         alert = "".join(f"\nWARNING {w}" for w in warnings)
         if not sql.strip():
-            return "\n".join(described) + "\n  _line = line number in the file" + alert
+            return "\n".join(described) + "\n  _line = line number in the file. One row = one record: use count(*)" + alert
         try:
             statements = duckdb.extract_statements(sql)
         except duckdb.Error as e:
@@ -380,12 +380,23 @@ def amounts(text):
 
 def sources(messages):
     """Texts an answer can take its figures from: requests, tool results, and rates used in the queries."""
+    messages = list(messages)
     found = [m["content"] for m in messages if m["role"] in ("tool", "user")]
     for m in messages:
         for c in m.get("tool_calls", []):
             sql = str((c["function"].get("arguments") or {}).get("sql", ""))
             found += [n for n in re.findall(r"\d+(?:\.\d+)?", sql) if Decimal(n) <= 100]
     return found
+
+
+def used(messages):
+    return any(m.get("tool_name") == "Data" for m in messages)
+
+
+def redo(amounts):
+    """Message sent back to the model when it states figures it did not calculate."""
+    return (f"[Contrôle automatique] Ces montants ne viennent d'aucun calcul ni fichier : {' · '.join(amounts[:8])}. "
+            "Ne les garde pas. Fais le calcul avec l'outil Data, puis redonne la réponse complète et corrigée.")
 
 
 def unverified(answer, sources):
