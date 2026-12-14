@@ -72,7 +72,7 @@ def find(path):
     """(folder, command) for the project that contains this file, or None."""
     chosen = saved()
     for d in Path(path).parents:
-        if d == tools.HOME or tools.HOME not in d.parents:
+        if d == tools.HOME or d in tools.HOME.parents or d == d.parent:
             return None
         command = chosen.get(str(d)) or detect(d)
         if command:

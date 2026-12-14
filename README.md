@@ -26,7 +26,7 @@ ln -s "$PWD/bin/pab7" ~/.local/bin/pab7
 | `pab7 "question"` | ouvre une conversation avec ce premier message |
 | `pab7 --continue` ou `-c` | reprend la dernière conversation de ce dossier |
 | `pab7 --resume` ou `-r` | choisit une ancienne conversation de ce dossier |
-| `pab7 -p "question"` | une seule réponse, sans modification ni commande |
+| `pab7 -p "question"` | une seule réponse ; modifications et commandes refusées, sauf avec `--mode` |
 | `cat f.txt \| pab7 -p "Résume"` | pareil, avec l'entrée standard |
 
 ## Dans la conversation
@@ -45,18 +45,28 @@ ln -s "$PWD/bin/pab7" ~/.local/bin/pab7
 | `@fichier` | joindre un fichier ; on peut aussi glisser une image, un PDF, un CSV ou un Excel dans la fenêtre |
 | `!commande` | lancer une commande toi-même ; sa sortie rejoint la conversation |
 | Échap | interrompre |
-| Maj+Tab | changer de mode : normal, modifications acceptées d'office, plan (ne change rien) |
+| Maj+Tab ou `/mode` | changer de mode (voir plus bas) |
+| `/add-dir dossier` | l'autoriser à travailler aussi dans un autre dossier |
 | Ctrl+J | nouvelle ligne |
 
-## Autorisations
+## Dossier de travail
 
-| Action | Accord demandé |
-|---|---|
-| Lister, lire, chercher et calculer dans le dossier personnel | non |
-| Lire hors du dossier personnel | oui |
-| Créer ou modifier un fichier | oui, avec le diff ; l'ancienne version va dans `backups/` |
-| Exécuter une commande | oui ; toujours, si elle est repérée comme risquée |
-| Ajouter une note | non |
+PAB7 travaille dans le dossier où il est lancé. Ailleurs, il demande : une fois, ou pour toute la session. Pour lui ouvrir un autre dossier en lecture et en écriture : `/add-dir ~/Documents/Compta`, ou `pab7 --add-dir ~/Documents/Compta`. Un fichier que tu joins avec `@` ou que tu glisses est lu sans question.
+
+Lance-le dans un dossier précis : depuis ton dossier personnel, il aurait accès à tout.
+
+## Modes
+
+| Mode | Modifier un fichier | Lancer une commande |
+|---|---|---|
+| `manual` (au départ) | demande | demande |
+| `accept edits` | fait | demande |
+| `plan` | interdit | interdit |
+| `auto` | fait | fait, sauf si elle est repérée comme risquée |
+
+Dans tous les modes, il demande avant de sortir du dossier, et les secrets restent bloqués. Pour démarrer dans un mode : `pab7 --mode auto`. Avec `pab7 -p`, ce qui demanderait un accord est refusé.
+
+**En mode `auto`**, une commande non repérée comme risquée, par exemple un script, peut modifier ou supprimer des fichiers du dossier, sans sauvegarde ni `/undo`. Utilise-le dans un projet suivi par Git ou sur une copie, pas sur ta comptabilité d'origine.
 
 ## Vérification automatique
 
@@ -84,7 +94,7 @@ Un aperçu s'affiche avant chaque création, et `/undo` l'annule. Un fichier rem
 ## Limites de la protection
 
 - Les secrets sont reconnus à leur **nom ou emplacement** (`.env`, `.ssh`, `*.pem`, « password »…). Un mot de passe dans un fichier au nom banal n'est pas détecté.
-- Les commandes de PAB7 tournent dans le bac à sable de macOS, sans ces fichiers ni réseau. Elles peuvent quand même modifier ou supprimer tes autres fichiers, sans sauvegarde : lis-les avant d'accepter.
+- Les commandes de PAB7 tournent dans le bac à sable de macOS : pas de réseau, pas de secrets, pas de lecture dans le reste du dossier personnel (sauf les programmes installés), et écriture limitée au dossier de travail et aux fichiers temporaires. Dans ce dossier, elles peuvent modifier ou supprimer sans sauvegarde.
 - Les commandes que tu lances avec `!` ne passent pas par le bac à sable.
 - La détection des commandes risquées est une aide, pas une garantie.
 

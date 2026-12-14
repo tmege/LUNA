@@ -7,6 +7,7 @@ import difflib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -33,9 +34,14 @@ MAX_SCANS = 3  # scanned pages per call
 
 command_network = False
 vision = True  # whether the current model can see images
-mode = "default"  # default | accept edits | plan
+# manual: asks for edits and commands. accept edits: asks for commands only. plan: changes nothing.
+# auto: asks only for risky commands and access outside the working folder.
+MODES = ["manual", "accept edits", "plan", "auto"]
+mode = "manual"
 allowed_commands = set()  # exact commands approved for the session
 changes = []  # edits of the session, for /undo: (path, backup or None if created, date after writing)
+roots = [Path.cwd().resolve()]  # folders pab7 works in: the launch folder, plus /add-dir
+readable = set()  # other folders and files opened for reading during the session
 seen = {}  # path -> modification time when it was read
 
 
@@ -108,11 +114,26 @@ def resolve(path, writing=False):
     real = absolute.resolve()
     if is_secret(absolute) or is_secret(real):
         raise Refusal("Access denied: this path looks like a secrets file.")
-    if HOME != real and HOME not in real.parents:
-        if writing:
-            raise Refusal("Writing outside the home folder is not allowed.")
-        confirm("read", "Read outside your home folder", str(real), "Do you want to allow this?")
+    if writing and mode == "plan":
+        raise Refusal("Plan mode is on: do not change anything, present a plan instead.")
+    if not inside(real, roots if writing else [*roots, *readable]):
+        ask_access(real, writing)
     return real
+
+
+def inside(path, folders):
+    return any(path == f or f in path.parents for f in folders)
+
+
+def ask_access(real, writing=False):
+    """Outside the working folder, the user decides. Asked even when edits are accepted automatically."""
+    folder = real if real.is_dir() else real.parent
+    broad = folder == HOME or folder in HOME.parents  # never opened for the whole session
+    verb = "Write" if writing else "Read"
+    always = None if broad else f"Yes, allow {'reading and writing' if writing else 'reading'} in {folder} during this session"
+    if confirm("access", f"{verb} outside the working folder", f"{real}\n\nWorking folder: {roots[0]}",
+               "Do you want to allow this?", always=always, risky=writing and broad) == "always":
+        roots.append(folder) if writing else readable.add(folder)
 
 
 def any_case(pattern):
@@ -127,9 +148,30 @@ def any_case(pattern):
     return "".join(out)
 
 
-def sandbox_profile():
-    lines = ["(version 1)", "(allow default)"]
-    lines += [f'(deny file-read* file-write* (regex #"{any_case(s)}"))' for s in SECRETS]
+# Programs and settings that commands need, in the home folder.
+TOOLCHAINS = [".local", ".cargo", ".rustup", ".nvm", ".npm", ".pyenv", ".rbenv", ".bun", ".deno", ".volta", ".asdf",
+              ".cache", ".gitconfig", ".config/git", "go", "Library/Caches", "Library/pnpm"]
+CACHES = [".npm", ".cache", ".cargo/registry", "Library/Caches"]
+
+
+def sandbox_profile(read=(), write=()):
+    """Commands only see the working folder (plus programs), and can only write there. The last rule wins."""
+    def paths(items):
+        return " ".join('(subpath "' + str(p).replace("\\", "\\\\").replace('"', '\\"') + '")' for p in items)
+    write = [*roots, *write]
+    repo = [d / ".git" for r in write for d in r.parents if (d / ".git").exists() and d != HOME]
+    lines = ["(version 1)", "(allow default)",
+             "(deny file-write*)",
+             f'(deny file-read-data {paths([HOME, "/Volumes", "/Users"])})',
+             f"(allow file-read-data {paths([HOME / t for t in TOOLCHAINS] + repo)})",
+             f'(allow file-write* {paths([HOME / c for c in CACHES] + ["/private/tmp", "/private/var/folders", "/dev"])})',
+             f"(allow file-read-data {paths([*write, *readable, *read])})",
+             f"(allow file-write* {paths(write)})"]
+    lines += [f'(deny file-read* file-read-data file-write* (regex #"{any_case(s)}"))' for s in SECRETS]
+    # Installed packages have harmless files with such names: Python's secrets.py, certificates…
+    installed = paths([*write, *(HOME / t for t in TOOLCHAINS), "/opt/homebrew", "/usr", "/Library", "/Applications"])
+    lines.append(f'(allow file-read* file-read-data (require-all (require-any {installed}) '
+                 '(regex #"/(lib/python[0-9.]+|site-packages|node_modules)/")))')
     # Stops a command from leaving the sandbox through another program.
     lines.append('(deny process-exec (literal "/usr/bin/security") (literal "/usr/bin/open")'
                  ' (literal "/usr/bin/osascript") (literal "/bin/launchctl"))')
@@ -325,7 +367,8 @@ def make_diff(old, new):
 
 
 def backup(p):
-    dest = BACKUPS / datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f") / p.relative_to(HOME)
+    dest = BACKUPS / datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f") / (
+        p.relative_to(HOME) if HOME in p.parents else str(p).lstrip("/"))
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(p, dest)
     return dest
@@ -385,7 +428,7 @@ def save_file(p, content, preview):
     if exists and not p.is_file():
         raise Refusal("This path is a folder.")
     stamp = p.stat().st_mtime_ns if exists else None
-    if mode != "accept edits":
+    if mode not in ("accept edits", "auto"):
         title = f"Replace file {p}" if exists else f"Create file {p}"
         if confirm("text", title, preview, f"Do you want to {'REPLACE' if exists else 'create'} {p.name}?",
                    always="Yes, allow all edits during this session") == "always":
@@ -431,7 +474,7 @@ def apply(p, old, new):
     if old == new:
         return "No change."
     stamp = p.stat().st_mtime_ns if old is not None else None
-    if mode != "accept edits":
+    if mode not in ("accept edits", "auto"):
         verb = "Create file" if old is None else "Edit file"
         if confirm("diff", f"{verb} {p}", make_diff(old, new), f"Do you want to {verb.split()[0].lower()} {p.name}?",
                    always="Yes, allow all edits during this session") == "always":
@@ -454,6 +497,10 @@ def apply(p, old, new):
     if error := syntax_error(p, new):
         note += f"\nSYNTAX ERROR in this file, fix it: {error}"
     return f"Wrote {p}.{note}"
+
+
+def show_command(command):
+    """Replaced by the interface: command run without asking."""
 
 
 def show_diff(lines):
@@ -490,7 +537,7 @@ def Edit(path, old_text, new_text):
 
 RISKY = re.compile(
     r"\b(rm|rmdir|unlink|shred|dd|mkfs|diskutil|sudo|truncate|kill|killall|pkill|shutdown|reboot|chown|chmod|"
-    r"mv|rsync|crontab|defaults)\b|-delete\b|--force\b|--hard\b|\bgit\s+(clean|reset|checkout|restore|push)\b|"
+    r"mv|cp|ln|tee|patch|rsync|crontab|defaults)\b|\b(sed|perl|ruby)\b[^|;&]*\s-\w*i|-delete\b|--force\b|--hard\b|\bgit\s+(clean|reset|checkout|restore|push)\b|"
     r"\bfind\b.*-exec|\|\s*(ba|z)?sh\b|(?<![0-9&>])>(?![>&])")
 
 
@@ -522,24 +569,60 @@ def Bash(command):
         raise Refusal("Plan mode is on: do not run commands, present a plan instead.")
     if command != clean(command):
         raise Refusal("The command contains control characters: refused.")
+    outside = outside_paths(command)
+    for p in outside:
+        if not inside(p, [*roots, *readable]):
+            ask_access(p)
     allow_command(command, os.getcwd(), "Bash command", "Do you want to run this command?")
-    code, out = sandboxed(command)
+    code, out = sandboxed(command, read=outside)
+    if code and re.search("operation not permitted|permission denied", out, re.I):
+        out = out[:MAX_OUTPUT - 500] + ("\nNOTE: commands can only write in the working folder, and have no access to "
+                                        "secrets or network. To write elsewhere, the user can type /add-dir <folder>.")
     return f"Exit code {code}\n{out}"
+
+
+def outside_paths(command):
+    """Existing personal files or folders named by a command, outside the folders already open."""
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        words = list(lexer)
+    except ValueError:
+        words = []
+    words += command.split()
+    found = []
+    for w in words:
+        for part in {w, w.split("=", 1)[-1]}:
+            part = re.sub(r"^(\$HOME|\$\{HOME\})(?=/|$)", "~", part)
+            if not (part.startswith(("/", "~", "..")) or "/.." in part):
+                continue
+            try:
+                p = Path(os.path.abspath(os.path.expanduser(part))).resolve()
+                personal = inside(p, [HOME, Path("/Volumes"), Path("/Users")]) and p.exists()
+            except (OSError, ValueError, RuntimeError):
+                continue
+            known = [*roots, *readable, *(HOME / t for t in TOOLCHAINS)]
+            if personal and not is_secret(p) and p not in found and not inside(p, known):
+                found.append(p)
+    return found
 
 
 def allow_command(command, folder, title, question):
     risky = bool(RISKY.search(command))
     key = (str(folder), command)
-    if risky or key not in allowed_commands:
+    # Automatic only while the sandbox keeps commands in the folder and off the network.
+    if mode == "auto" and not risky and not command_network:
+        show_command(command)
+    elif risky or key not in allowed_commands:
         if confirm("command", title, command, question, risky=risky,
                    always=None if risky else "Yes, and don't ask again for this exact command") == "always":
             allowed_commands.add(key)
 
 
-def sandboxed(command, folder=None, timeout=120):
+def sandboxed(command, folder=None, timeout=120, read=(), write=()):
     env = {k: v for k, v in os.environ.items()
            if not re.search(r"KEY|TOKEN|SECRET|PASS|CREDENTIAL|AUTH", k, re.I)}
-    return run(["/usr/bin/sandbox-exec", "-p", sandbox_profile(), "/bin/zsh", "-f", "-c", command],
+    return run(["/usr/bin/sandbox-exec", "-p", sandbox_profile(read, write), "/bin/zsh", "-f", "-c", command],
                env, timeout, folder, visible=True)
 
 
@@ -594,7 +677,7 @@ TOOLS = [
          path="File path", content="Full content"),
     tool(Edit, "Replaces one unique passage of a file you have read.", ["path", "old_text", "new_text"],
          path="File path", old_text="Exact passage to replace, without line numbers", new_text="New passage"),
-    tool(Bash, "Runs a zsh command in the current folder. No access to secrets.", ["command"],
+    tool(Bash, "Runs a zsh command in the working folder. No network, no secrets, no writing elsewhere.", ["command"],
          command="Full command"),
     tool(Remember, "Saves one line: a lasting preference or decision the user just expressed. "
          "Not for plain questions, nor to describe the current request. Never a secret.", ["note"], note="The note"),

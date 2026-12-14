@@ -39,7 +39,7 @@ import tools
 import verify
 from tools import clean
 
-ACCENT = "#d97757"
+ACCENT = "#8b5cf6"
 BANNER = r"""
 ██████╗  █████╗ ██████╗ ███████╗
 ██╔══██╗██╔══██╗██╔══██╗╚════██║
@@ -49,11 +49,13 @@ BANNER = r"""
 ╚═╝     ╚═╝  ╚═╝╚═════╝    ╚═╝""".strip("\n")
 COMMANDS = {
     "/help": "Show commands and shortcuts",
+    "/add-dir": "Let pab7 work in another folder too: /add-dir <folder>",
     "/clear": "Start a new conversation",
     "/compact": "Summarize the conversation to free up context",
     "/context": "Show context usage",
     "/init": "Create a PAB7.md file with instructions for this folder",
     "/memory": "Show saved notes",
+    "/mode": "Choose what pab7 may do without asking",
     "/model": "Switch model",
     "/resume": "Resume a past conversation from this folder",
     "/think": "Turn thinking on or off (slower, better on hard problems)",
@@ -61,7 +63,6 @@ COMMANDS = {
     "/verify": "Automatic tests after code edits: on, off, or a command to use here",
     "/exit": "Quit",
 }
-MODES = ["default", "accept edits", "plan"]
 SPINNER = "·✢✳✶✻✽✻✶✳✢"
 console = Console(highlight=False)
 STYLE = Style.from_dict({
@@ -334,6 +335,9 @@ def attach(line):
     """Adds the content of the files mentioned in a message. Returns (text, images)."""
     extra, images = "", []
     for path in mentioned(line):
+        real = path.resolve()
+        if not tools.inside(real, [*tools.roots, *tools.readable]):
+            tools.readable.add(real)  # named by the user: no need to ask
         kind = "LS" if path.is_dir() else "Data" if path.suffix.lower() in data.FILES else "Read"
         try:
             result, ok = tools.call(kind, {"paths": [str(path)]} if kind == "Data" else {"path": str(path)})
@@ -463,7 +467,7 @@ class App:
             say("  ⎿  Automatic tests are off for this session (/verify on to turn them back on)")
             return None
         try:
-            code, out = tools.sandboxed(command, folder, timeout=300)
+            code, out = tools.sandboxed(command, folder, timeout=300, write=[folder])
         except tools.Refusal as e:
             say(f"  ⎿  {e}", "red")
             return None
@@ -509,7 +513,7 @@ class App:
                 t.add_row(Text(k, ACCENT), v)
             t.add_row("", "")
             for k, v in (("@path", "Attach a file, image or PDF (or drop it in the window)"), ("!command", "Run a shell command yourself"),
-                         ("shift+tab", "Switch mode: default, accept edits, plan"),
+                         ("shift+tab", "Switch mode: manual, accept edits, plan, auto"),
                          ("esc", "Interrupt pab7"), ("ctrl+j", "New line (or \\ then enter)"),
                          ("ctrl+c twice", "Quit")):
                 t.add_row(Text(k, ACCENT), v)
@@ -519,6 +523,7 @@ class App:
             self.agent.ready.set()
             tools.seen.clear()
             tools.changes.clear()
+            tools.readable.clear()
             tools.allowed_commands.clear()
             say("  ⎿  New conversation")
         elif name == "/context":
@@ -529,6 +534,31 @@ class App:
         elif name == "/memory":
             say(tools.read_notes() or "No saved notes yet.", "")
             say(f"File: {short(tools.NOTES)}")
+        elif name == "/add-dir":
+            rest = line[len(name):].strip().strip("'\"")
+            if not rest:
+                return say("\n".join(["Folders pab7 can work in:"] + [f"  {short(r)}" for r in tools.roots]
+                                     + [f"  {short(r)} (read only)" for r in sorted(tools.readable)]), "")
+            path = Path(os.path.expanduser(re.sub(r"\\(.)", r"\1", rest))).resolve()
+            if not path.is_dir():
+                return say(f"  ⎿  Folder not found: {rest}", "red")
+            if tools.is_secret(path):
+                return say("  ⎿  This folder holds secrets: not allowed", "red")
+            if path not in tools.roots:
+                tools.roots.append(path)
+                ag.messages += [core.message("user", f"[Tu peux maintenant travailler aussi dans {path}]"),
+                                core.message("assistant", "Compris.")]
+            say(f"  ⎿  pab7 can now read and write in {short(path)} until you quit")
+        elif name == "/mode":
+            rest = line[len(name):].strip()
+            if rest not in tools.MODES:
+                about = {"manual": "asks before each edit and command", "accept edits": "edits files alone, asks for commands",
+                         "plan": "changes nothing, prepares a plan",
+                         "auto": "edits and runs commands alone in this folder, asks for risky ones"}
+                i = menu([f"{m:<13} {about[m]}" for m in tools.MODES], tools.MODES.index(tools.mode))
+                rest = tools.MODES[i] if i is not None else tools.mode
+            tools.mode = rest
+            say(f"  ⎿  Mode: {tools.mode}")
         elif name == "/undo":
             try:
                 path, created = tools.undo()
@@ -647,17 +677,19 @@ class App:
 
         @kb.add("s-tab")
         def _(e):
-            tools.mode = MODES[(MODES.index(tools.mode) + 1) % len(MODES)]
+            tools.mode = tools.MODES[(tools.MODES.index(tools.mode) + 1) % len(tools.MODES)]
             e.app.invalidate()
 
         def toolbar():
             width = console.width
-            left = {"default": "? for shortcuts", "accept edits": "⏵⏵ accept edits on (shift+tab to cycle)",
+            left = {"manual": "? for shortcuts · manual mode (shift+tab to cycle)",
+                    "auto": "⏵⏵ auto mode on · asks only for risky actions (shift+tab to cycle)",
+                    "accept edits": "⏵⏵ accept edits on (shift+tab to cycle)",
                     "plan": "⏸ plan mode on (shift+tab to cycle)"}[tools.mode]
             state = "" if self.agent.ready.is_set() else "loading model… · "
             right = f"{state}{core.CONFIG['model']} · {100 * self.agent.tokens // core.CONFIG['context']}% context"
             gap = " " * max(1, width - len(left) - len(right) - 4)
-            return [("", "─" * width + "\n"), ("class:mode" if tools.mode != "default" else "", "  " + left),
+            return [("", "─" * width + "\n"), ("class:mode" if tools.mode != "manual" else "", "  " + left),
                     ("", gap + right)]
 
         @Condition
@@ -669,7 +701,7 @@ class App:
         output = create_output()
         output.enable_cpr = False
         ps = PromptSession(completer=Complete(), complete_while_typing=wants_menu, output=output, key_bindings=kb, multiline=True,
-                             bottom_toolbar=toolbar, style=STYLE, reserve_space_for_menu=13, refresh_interval=0.5,
+                             bottom_toolbar=toolbar, style=STYLE, reserve_space_for_menu=15, refresh_interval=0.5,
                              prompt_continuation="  ")
         ps.app.renderer.__class__ = InlineRenderer
         return ps
@@ -679,6 +711,8 @@ class App:
         console.print(Text(BANNER, f"bold {ACCENT}"))
         console.print()
         say(f"  {core.CONFIG['model']} · runs locally · {short(os.getcwd())}")
+        if tools.roots[0] == tools.HOME or tools.roots[0] in tools.HOME.parents:
+            say("  Launched from your home folder: pab7 can access all of it. Start it in a project to limit it.", ACCENT)
         say("  /help for commands · @ to attach a file · shift+tab to switch mode")
         console.print()
 
@@ -795,7 +829,17 @@ def main():
                    help="continue the last conversation from this folder")
     p.add_argument("-r", "--resume", dest="pick", action="store_true",
                    help="choose a past conversation from this folder")
+    p.add_argument("--add-dir", action="append", default=[], metavar="FOLDER",
+                   help="another folder pab7 can work in (can be repeated)")
+    p.add_argument("--mode", choices=["manual", "accept-edits", "plan", "auto"], default="manual",
+                   help="what pab7 may do without asking (default: manual)")
     args = p.parse_args()
+    tools.mode = args.mode.replace("-", " ")
+    for folder in args.add_dir:
+        path = Path(folder).expanduser().resolve()
+        if not path.is_dir() or tools.is_secret(path):
+            sys.exit(f"pab7: cannot use this folder: {folder}")
+        tools.roots.append(path)
     request = " ".join(args.prompt)
     if has_piped_input(bool(request)):
         piped = sys.stdin.read().strip()
@@ -817,6 +861,7 @@ def main():
         sys.exit(130)
     tools.ask = ask
     tools.running = running
+    tools.show_command = lambda c: say("  " + c) if len(c) > 100 or "\n" in c else None
     tools.show_diff = lambda lines: console.print(diff_view(lines))
     app = App()
     app.banner()

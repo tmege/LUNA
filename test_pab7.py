@@ -2,6 +2,8 @@
 import os
 import shutil
 import socket
+import subprocess
+import sys
 import tempfile
 import unittest
 from decimal import Decimal
@@ -15,18 +17,25 @@ import tools
 import verify
 
 
+# pab7 can run these tests itself, inside its own sandbox, which cannot contain another one.
+NESTED = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
+                        capture_output=True).returncode != 0
+sandbox = unittest.skipIf(NESTED, "already inside a sandbox")
+
+
 class Tests(unittest.TestCase):
     def setUp(self):
-        self.d = Path(tempfile.mkdtemp(prefix="pab7-test-", dir=tools.HOME)).resolve()
+        self.d = Path(tempfile.mkdtemp(prefix="pab7-test-", dir=tools.BASE)).resolve()
         self.addCleanup(shutil.rmtree, self.d)
         self.ask = mock.Mock(return_value="yes")
         for obj, name, val in ((tools, "BACKUPS", self.d / "backups"), (tools, "NOTES", self.d / "mem/notes.md"),
                                (agent, "SESSIONS", self.d / "sessions"), (tools, "ask", self.ask),
-                               (tools, "mode", "default"), (tools, "seen", {}), (tools, "changes", []), (data, "results", {}), (data, "last", 0), (tools, "allowed_commands", set())):
+                               (tools, "mode", "manual"), (tools, "seen", {}), (tools, "roots", [self.d]), (tools, "readable", set()), (tools, "changes", []), (data, "results", {}), (data, "last", 0), (tools, "allowed_commands", set())):
             m = mock.patch.object(obj, name, val)
             m.start()
             self.addCleanup(m.stop)
 
+    @sandbox
     def test_secrets(self):
         for n in (".env", ".ENV.local", "key.PEM", "id_rsa", "my-passwords.txt"):
             (self.d / n).write_text("SENTINEL")
@@ -52,9 +61,8 @@ class Tests(unittest.TestCase):
         tools.Edit(f, "two", "three")
         self.assertEqual(f.read_text(), "one\nthree\n")
         self.assertEqual([p.read_text() for p in (self.d / "backups").rglob("a.txt")], ["one\ntwo\n"])
-        with self.assertRaises(tools.Refusal):
-            tools.Write("/tmp/pab7-forbidden", "x")
 
+    @sandbox
     def test_permissions(self):
         f = self.d / "b.txt"
         self.ask.return_value = "no"
@@ -66,7 +74,7 @@ class Tests(unittest.TestCase):
         self.assertFalse(tools.call("Write", {"path": f, "content": "x"})[1])
         self.assertFalse(tools.call("Bash", {"command": f"touch {f}"})[1])
         self.assertFalse(f.exists())
-        tools.mode = "default"
+        tools.mode = "manual"
         self.ask.return_value = "always"
         self.ask.reset_mock()
         tools.Bash("echo hi"), tools.Bash("echo hi"), tools.Write(f, "x"), tools.Write(f, "y")
@@ -74,6 +82,7 @@ class Tests(unittest.TestCase):
         tools.Bash(f"rm {f}"), tools.Bash(f"rm -f {f}"), tools.Bash(f"rm -f {f}")
         self.assertEqual(self.ask.call_count, 5)  # risky commands always ask
 
+    @sandbox
     def test_commands(self):
         self.assertIn("hello", tools.Bash("echo hello"))
         self.assertNotIn("Exit code 0", tools.Bash("curl -sS -m 5 https://example.com"))
@@ -160,6 +169,7 @@ class Tests(unittest.TestCase):
         self.assertFalse(g.exists())
         self.assertIn("x", [p.read_text() for p in (self.d / "backups").rglob("g.txt")])
 
+    @sandbox
     def test_verify(self):
         with mock.patch.object(verify, "SAVED", self.d / "verify.json"):
             p = self.d / "proj"
@@ -185,6 +195,7 @@ class Tests(unittest.TestCase):
                 self.assertIsNone(app.check(edits, 0))
                 self.assertFalse(app.verify)
 
+    @sandbox
     def test_fix_loop(self):
         """A failing check goes back to the model, which fixes the code."""
         f = self.d / "a.py"
@@ -216,6 +227,7 @@ class Tests(unittest.TestCase):
         self.assertIn("several units", read("1 €", "2 $")[3][0])
         self.assertEqual(str(read("05/12/2026", "31/01/2026")[1][0]), "2026-12-05")
 
+    @sandbox
     def test_data(self):
         f = self.d / "ventes.csv"
         f.write_bytes("Ventes 2026\n\nDate;Client;Catégorie;Montant HT\n05/01/2026;Léa;Table;1 234,56 €\n"
@@ -272,6 +284,73 @@ class Tests(unittest.TestCase):
             tools.PDF(str(pdf), "autre")
         self.assertEqual(tools.undo(), (pdf, True))
         self.assertFalse(pdf.exists())
+
+    @sandbox
+    def test_installed_packages(self):
+        """Python's own secrets.py is not a secret, a project's secrets.py is."""
+        for d in ("node_modules/x", "src"):
+            (self.d / d).mkdir(parents=True)
+            (self.d / d / "secrets.py").write_text("SENTINEL")
+        self.assertIn("SENTINEL", tools.Bash(f"cat {self.d}/node_modules/x/secrets.py"))
+        self.assertNotIn("SENTINEL", tools.Bash(f"cat {self.d}/src/secrets.py"))
+        tools.roots.append(tools.BASE)
+        self.assertIn("Exit code 0", tools.Bash(f"{sys.executable} -c 'import secrets, ssl'"))
+
+    @sandbox
+    def test_working_folder(self):
+        work, other = self.d / "work", self.d / "other"
+        work.mkdir(), other.mkdir()
+        (other / "a.txt").write_text("OUTSIDE")
+        (work / "link.txt").symlink_to(other / "a.txt")
+        tools.roots[:] = [work]
+        previous = os.getcwd()
+        os.chdir(work)
+        self.addCleanup(os.chdir, previous)
+        # Refused by the user: nothing gets through.
+        self.ask.return_value = "no"
+        for call in (("Read", {"path": other / "a.txt"}), ("Read", {"path": "../other/a.txt"}),
+                     ("Read", {"path": "link.txt"}), ("LS", {"path": ".."}), ("Write", {"path": other / "b", "content": "x"}),
+                     ("Bash", {"command": "cat ../other/a.txt"}), ("Bash", {"command": "ls ~"})):
+            with self.assertRaises(tools.Rejected, msg=call):
+                tools.call(*call)
+        # The sandbox holds even when the path is hidden from pab7.
+        self.ask.return_value = "yes"
+        hidden = "d=oth; cat ../${d}er/a.txt; echo x > ../${d}er/new.txt; rm ../${d}er/a.txt; echo ok > in.txt; cat in.txt"
+        out = tools.Bash(hidden)
+        self.assertNotIn("OUTSIDE", out)
+        self.assertIn("ok", out)
+        self.assertEqual([p.name for p in other.iterdir()], ["a.txt"])
+        # "Yes" is valid once, "always" for the session.
+        self.assertIn("OUTSIDE", tools.Bash("cat ../other/a.txt"))
+        self.assertFalse(tools.readable)
+        self.ask.return_value = "always"
+        self.assertIn("OUTSIDE", tools.Read(other / "a.txt"))
+        self.ask.return_value = "no"
+        self.assertIn("OUTSIDE", tools.Read(other / "a.txt"))
+        # Reading does not give the right to write, even with automatic edits.
+        tools.mode = "accept edits"
+        with self.assertRaises(tools.Rejected):
+            tools.Write(other / "b.txt", "x")
+        tools.Write(work / "b.txt", "x")
+        tools.roots.append(other)
+        tools.Write(other / "b.txt", "x")
+
+    @sandbox
+    def test_auto_mode(self):
+        tools.mode = "auto"
+        f = self.d / "a.txt"
+        tools.Write(f, "x")
+        self.assertIn("hello", tools.Bash("echo hello"))
+        self.ask.assert_not_called()
+        self.ask.return_value = "no"
+        for c in (f"rm {f}", f"sed -i '' s/x/y/ {f}", f"cp {f} b", "git push", f"echo y > {f}"):
+            with self.assertRaises(tools.Rejected, msg=c):
+                tools.Bash(c)
+        with self.assertRaises(tools.Rejected):
+            tools.Read(tools.HOME / "Documents")
+        with mock.patch.object(tools, "command_network", True), self.assertRaises(tools.Rejected):
+            tools.Bash("echo network")
+        self.assertEqual(f.read_text(), "x")
 
     def test_piped_input(self):
         a, b = socket.socketpair()
