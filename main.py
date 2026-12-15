@@ -282,7 +282,7 @@ def running(stop):
 def describe(name, args):
     if not isinstance(args, dict):
         return name
-    main = args.get("operation") or args.get("search") or args.get("url") or args.get("page") or " · ".join(filter(None, (args.get("query"), args.get("language")))) or args.get("sql") or args.get("command") or args.get("text") or args.get("path") or args.get("note") or ", ".join(map(str, args.get("paths") or []))
+    main = args.get("operation") or args.get("regime") or args.get("save_as") or args.get("search") or args.get("url") or args.get("page") or " · ".join(filter(None, (args.get("query"), args.get("language")))) or args.get("sql") or args.get("command") or args.get("text") or args.get("path") or args.get("note") or args.get("rules") or ", ".join(map(str, args.get("paths") or []))
     main = " ".join(clean(str(main)).split())
     return f"{name}({main[:100]}{'…' if len(main) > 100 else ''})"
 
@@ -291,9 +291,9 @@ def summary(name, result, ok):
     lines = clean(result).splitlines()
     if not ok:
         return lines[0]
-    if name in ("Data", "Accounting"):  # the exact figures are always shown, whatever the model says next
+    if name in ("Data", "Accounting", "Tax"):  # the exact figures are always shown, whatever the model says next
         head = lines[1:] if lines[0].startswith("RESULT") else lines
-        rows = [l for l in head if not l.startswith("WARNING")]
+        rows = [l for l in head if not l.startswith(("WARNING", "NOTE computed with"))]
         more = [f"… +{len(rows) - 25} lines"] if len(rows) > 25 else []
         return "\n     ".join(rows[:25] + more + ["⚠ " + l[8:] for l in head if l.startswith("WARNING")])
     if name == "Read" and ": image " in lines[0]:
@@ -982,7 +982,7 @@ def headless(request):
             except tools.Rejected:
                 result = ("ERROR: edits and commands are not allowed in one-shot mode (luna -p). "
                           "Tell the user to open Luna without -p to do this.")
-            if name in ("Data", "Accounting"):
+            if name in ("Data", "Accounting", "Tax"):
                 print("  " + summary(name, result, True), file=sys.stderr)
             ag.messages.append(core.message("tool", result, getattr(result, "images", ()), tool_name=name))
     return 1

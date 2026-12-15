@@ -419,19 +419,32 @@ def sources(messages):
             args = c["function"].get("arguments") or {}
             sql = str(args.get("sql", ""))
             found += [n for n in re.findall(r"\d+(?:\.\d+)?", sql) if Decimal(n) <= 100]
-            if c["function"].get("name") == "Accounting":
-                found.append(str([v for k, v in args.items() if k != "paths"]))
+            if c["function"].get("name") in ("Accounting", "Tax"):
+                found.append(str([v for k, v in args.items() if k not in ("paths", "path")]))
     return found
 
 
+MONEY = re.compile(r"[€$£¥₹₩₽₺₪₫₦฿]|\b(euros?|dollars?|pounds?|francs?|yens?|yuans?|roubles?|rubles?|rupees?|roupies?|reais|real|pesos?|dinars?|dirhams?|"
+                   r"riyals?|kron[eo]r?|zloty|lira|won|rand|usd|eur|gbp|jpy|cny|inr|cad|aud|nzd|chf|brl|mxn|sek|nok|dkk|pln|czk|kwd|aed|sar|mad|tnd|xof|xaf|"
+                   r"zar|krw|sgd|hkd|try|円|元|원|руб)\b|[円元원]", re.I)
+
+
+def asks_calculation(text):
+    """The request gives a percentage or amounts to work on: its answer must not be mental arithmetic."""
+    numbers = re.findall(r"\d+(?:[\s.,'\u00a0\u202f]\d+)*", text)
+    return len(numbers) >= 2 and bool(re.search(r"\d\s*[%％]", text) or MONEY.search(text))
+
+
 def used(messages):
-    return any(m.get("tool_name") in ("Data", "Accounting") for m in messages)
+    messages = list(messages)
+    asked = next((m["content"] for m in reversed(messages) if m["role"] == "user" and not m["content"].startswith("[Automatic check]")), "")
+    return asks_calculation(asked) or any(m.get("tool_name") in ("Data", "Accounting", "Tax") for m in messages)
 
 
 def redo(amounts):
     """Message sent back to the model when it states figures it did not calculate."""
     return (f"[Automatic check] These amounts come from no calculation or file: {' · '.join(amounts[:8])}. "
-            "Do not keep them. Do the calculation with the Data or Accounting tool, then give the complete corrected answer again, "
+            "Do not keep them. Do the calculation with the Data, Accounting or Tax tool, then give the complete corrected answer again, "
             "in the same language as before.")
 
 

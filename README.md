@@ -54,6 +54,11 @@ Everything below runs on your computer. Once installed, Luna works without any c
 - Loans with insurance and full schedule; linear and declining depreciation (French rules)
 - Net present value, internal rate of return, payback; savings; break-even; late payment penalties
 
+**Taxes of any country, in any currency**
+- You give the rules of your regime, in your own words: brackets, allowances, caps, charges, VAT or sales taxes, withholding. The program applies them exactly, to one case or to every line of a file (payroll, invoices)
+- Regimes can be saved and reused; rounding follows the currency (no decimals for the yen, three for the Kuwaiti dinar)
+- A rate that you did not give is flagged
+
 **Calculations and files**
 - Any question on CSV and Excel files, to the cent, with alerts on unreadable amounts, duplicates, mixed units and total lines
 - Creates CSV, Excel (several sheets) and PDF documents, without the model copying the figures
@@ -283,6 +288,16 @@ Just ask: "What is the total before tax per client in sales.csv?", "Which invoic
 
 The calculation is exact, but the model can choose the **wrong calculation**: wrong column, missing filter, days counted instead of sales (seen in tests), VAT rounded on the total instead of per invoice. This is not certified accounting software: have your tax returns and balance sheet checked by a professional. Excel formulas are read with their last saved value.
 
+## Taxes of any country
+
+Describe your regime once: "UK employee, 2026-27: allowance 12,570, then 20% up to 37,700 of taxable income, 40% up to 125,140, 45% above. My salary is 60,000". Then "save this regime", and later "use my UK regime for 72,000", or "apply it to staff.xlsx".
+
+- **No tax rate is included in Luna**: they change every year. She uses yours, or those she reads in a file or on the web (`/web on`). Values that come from her memory are flagged: check them.
+- Every formula is shown next to its result. **Read them**: the arithmetic is exact, but the model can misunderstand a rule, such as what a cap applies to.
+- Saved regimes are text files in `memory/regimes/`, that you can correct by hand. Update them every year.
+- The engine gives the same results as official examples or tables from France, Japan, the United Kingdom and Germany (in the automatic tests). This says nothing about your own rules: have what you declare checked.
+- The journal operations above (income statement, balance sheet, VAT by month) still follow the **French** chart of accounts.
+
 ## Creating files
 
 - **CSV and Excel**: "Put the revenue per client in revenue.xlsx". The result goes straight into the file, without being copied by the model. Figures, dates and CSV separators follow the region of your computer. To choose: `"region"` in `config.local.json`, `"us"`, `"uk"` or `"eu"`.
@@ -302,7 +317,7 @@ In `manual` mode, a preview is shown before each file is created, and `/undo` ca
 
 | | |
 |---|---|
-| `main.py`, `agent.py`, `tools.py`, `data.py`, `finance.py`, `export.py`, `library.py`, `web.py`, `verify.py`, `voice.py` | interface, dialogue with the model, tools and protections, calculations, accounting, file creation, programming documentation, web search, automatic tests, voice |
+| `main.py`, `agent.py`, `tools.py`, `data.py`, `finance.py`, `tax.py`, `export.py`, `library.py`, `web.py`, `verify.py`, `voice.py` | interface, dialogue with the model, tools and protections, calculations, accounting, taxes, file creation, programming documentation, web search, automatic tests, voice |
 | `prompt.md` | the assistant's instructions |
 | `config.json` | default settings |
 | `config.local.json` | your settings: they take priority and updates keep them |

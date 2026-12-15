@@ -25,6 +25,7 @@ import data
 import export
 import finance
 import library
+import tax
 import web as internet
 
 MAC = sys.platform == "darwin"
@@ -422,6 +423,8 @@ def Data(paths=(), sql="", sheet="", save_to=""):
         result = data.query(files, sql, sheet)
     except data.DataError as e:
         raise Refusal(str(e))
+    if files and not sql.strip():
+        result += "\nNOTE to apply rates, taxes, charges or a conversion to each line, use Tax with path: its totals match the printed lines to the cent."
     if save_to:
         names, rows = data.results[data.last]
         content = export.to_csv(names, rows) if target.suffix.lower() == ".csv" else export.to_xlsx([("Result", names, rows)])
@@ -449,6 +452,64 @@ def Accounting(operation, paths=(), save_to="", language="en", **values):
         note = save_file(target, export.to_xlsx(tables), result)
         result += f"\nSAVED {len(tables)} sheet(s) to {target}.{note}"
     return result
+
+
+REGIMES = BASE / "memory" / "regimes"  # tax rules saved by the user
+
+
+def foreign_numbers(rules, known):
+    """Rates and limits of the rules that come neither from the user, nor from a file or a page: the model made them up."""
+    def readings(text):
+        found = set()
+        for m in re.findall(r"\d(?:[\d\s.,'_\u00a0\u202f]*\d)?", text):
+            for piece in {m, *re.split(r"\s+|, ", m)}:
+                found.add(re.sub(r"\D", "", piece).strip("0"))  # 12 570, 12,570 and 12.570 are the same; 0.2 and 20 too
+        return found
+    seen = set().union(*map(readings, known)) if known else set()
+    numbers = re.findall(r"(?<![\w.])\d[\d_]*(?:\.\d+)?(?:\s*%)?", "\n".join(line.partition("#")[0] for line in rules.split("\n")))
+    return [n for n in dict.fromkeys(numbers) if n.strip() not in ("0", "1", "2", "12", "100", "0%", "100%") and re.sub(r"\D", "", n).strip("0") not in seen]
+
+
+def Tax(rules="", values=None, currency="", regime="", save_as="", path="", sheet="", save_to=""):
+    if not isinstance(rules, str):
+        rules = "\n".join(map(str, rules or []))
+    notes, heard = [], [m.get("content", "") for m in history() if m.get("role") == "user" or (m.get("role") == "tool" and m.get("tool_name") != "Tax")]
+    made_up = foreign_numbers(rules, heard)
+    file = resolve(path) if path else None
+    if file and not data.is_table(file):
+        raise Refusal(f"{file.name}: not found, or not a table (CSV, TSV, Excel).")
+    target = resolve(save_to, writing=True) if save_to else None
+    if target and (target.suffix.lower() != ".xlsx" or target == file):
+        raise Refusal("save_to must be a new .xlsx file.")
+    try:
+        if regime:
+            text, code, title = tax.load(REGIMES, regime)
+            rules, currency = text + "\n" + rules, currency or code
+            notes.append(f"regime used: {title}. Tell the user if its year does not match.")
+        elif not rules.strip():
+            raise Refusal(f"Give rules, or a saved regime. Saved: {', '.join(tax.saved(REGIMES)) or 'none'}.")
+        saving = ""
+        if save_as:
+            tax.parse(rules)
+            exists = (REGIMES / f"{tax.slug(save_as)}.txt").exists()
+            if mode == "plan":
+                raise Refusal("Plan mode is on: do not save anything.")
+            confirm("text", f"{'Replace' if exists else 'Save'} the tax regime {save_as}", rules, "Are these rules right? They will be used for later calculations.")
+            saving = f"\nSAVED regime {save_as}: {tax.save(REGIMES, save_as, rules, currency)}"
+            if not values and not file:
+                return saving.strip()
+        tables, more = tax.run(rules, values, currency, file, sheet)
+    except data.DataError as e:
+        raise Refusal(str(e))
+    result = "\n\n".join(data.store(names, rows, 70, title) for title, names, rows in tables)
+    if made_up:
+        result += (f"\nWARNING not given by the user nor read in a source: {', '.join(made_up[:12])}. Tell the user clearly that these values come from "
+                   "your memory, may be out of date, and must be checked with the tax administration.")
+    result += "".join(f"\n{n if n.startswith('WARNING') else 'NOTE ' + n}" for n in [*notes, *more])
+    result += "\nNOTE computed with the rules above only: check that they say what the user asked (limits, order, base), otherwise call Tax again. Add no remark from memory about the law, the official rates or other taxes."
+    if target:
+        result += f"\nSAVED to {target}.{save_file(target, export.to_xlsx(tables), result)}"
+    return result + saving
 
 
 def walk(root):
@@ -878,6 +939,19 @@ TOOLS = [
          method={"type": "string", "enum": ["linear", "declining"]}, sheet="Excel sheet of the first file",
          language={"type": "string", "enum": ["en", "fr"], "description": "Language of the tables: the user's"},
          save_to="Only if the user wants a file: .xlsx"),
+    tool(Tax, "Taxes, social charges, VAT or sales tax, payslips, of ANY country and currency, from the rules the user gives. Also any calculation in several "
+         "steps. One rule per line, name = formula, in order. Example:\nallowance = 12570\ntaxable = max(0, salary - allowance)\n"
+         "tax = round(brackets(taxable, {37700: 20%, 125140: 40%, above: 45%}))\nnet = salary - tax\n"
+         "brackets: each slice at its rate, by upper limit. whole: the entire amount at the rate of its bracket. round(x) to the cents of the currency, round(x, 0) to "
+         "units, round(x, 0.05) to 5 cents, floor, ceil, min, max, pick(currency, {\"USD\": 0.92, \"EUR\": 1}), a if x > 5 else b. A charge of 6% capped at 10000 of pay: min(gross, 10000) * 6%. Tax included in a price: "
+         "before = round(price / (1 + 20%)). Each rate, withholding included, applies to the amount BEFORE VAT or sales tax unless the user says otherwise: say which base you used. Round each amount that is paid or printed. Put year and source after #. "
+         "Rates and limits come from the user, a saved regime, a file or a web page, NOT from your memory: if they are missing, ask for them.", [],
+         rules="The lines. With a saved regime: only extra lines, or nothing",
+         values={"type": "object", "description": "Data of the case: {\"salary\": 60000}. Plain numbers. Replaces a constant of the same name"},
+         currency="ISO code: USD, EUR, JPY, KWD… sets the decimals",
+         regime="Name of a saved regime to use", save_as="Only if the user wants to keep these rules: short name with country, status and year",
+         path="CSV or Excel file: the rules are applied to each line, the names of its columns, in lower case, are used in the formulas. Gives each line and the totals",
+         sheet="Excel sheet", save_to="Only if the user wants a file: .xlsx"),
     tool(PDF, "Creates a PDF document (report, letter, quote) from Markdown: headings, lists, tables, bold.",
          ["path", "markdown"], path="Path ending with .pdf",
          markdown="Full text. To insert the table of a Data result, write {{result N}} on its own line (N = number "
@@ -915,7 +989,7 @@ def schemas():
 
 
 # Calls per request, before the model is told to conclude. Without this, it can repeat almost the same search 25 times.
-ENOUGH = {"Docs": 4, "Web": 7, "Search": 8, "LS": 10, "Data": 10, "Accounting": 10, "Read": 15}
+ENOUGH = {"Docs": 4, "Web": 7, "Search": 8, "LS": 10, "Data": 10, "Accounting": 10, "Tax": 8, "Read": 15}
 
 
 def insisting(name, args):

@@ -21,6 +21,7 @@ import export
 import finance
 import library
 import main
+import tax
 import tools
 import verify
 import voice
@@ -574,6 +575,73 @@ class Tests(unittest.TestCase):
         # The same file with Data: accounts stay text, dates are dates.
         out = tools.Data([str(self.d / fec)], "SELECT sum(debit - credit) FROM data WHERE comptenum LIKE '512%' AND ecrituredate <= DATE '2026-12-31'")
         self.assertIn(str(sheet["account"][0]), out)
+
+    def test_tax(self):
+        """Official examples and tables of several countries, then the refusals."""
+        def last(rules, name, currency, **values):
+            return str({r[0]: r[1] for r in tax.run(rules, values, currency)[0][0][2]}[name])
+        # service-public.gouv.fr/particuliers/vosdroits/F1419, income of 2025, with the cap on the family quotient.
+        scale = "{11600: 0%, 29579: 11%, 84577: 30%, 181917: 41%, above: 45%}"
+        french = (f"full = brackets(income / parts, {scale}) * parts\nalone = brackets(income / adults, {scale}) * adults\n"
+                  "tax = round(max(full, alone - 1807 * 2 * (parts - adults)))")
+        for income, parts, adults, want in ((30000, 1, 1, "2103.99"), (60000, 2, 2, "4207.98"), (90000, 2, 2, "13207.98"),
+                                            (90000, 2.5, 2, "11400.98"), (90000, 3, 2, "9593.98")):
+            self.assertEqual(last(french, "tax", "EUR", income=income, parts=parts, adults=adults), want)
+        # National Tax Agency of Japan, No. 2260.
+        self.assertEqual(last("tax = floor(brackets(income, {1950000: 5%, 3300000: 10%, 6950000: 20%, 9000000: 23%, above: 33%}))", "tax", "JPY",
+                              income=7000000), "974000")
+        # gov.uk/income-tax-rates 2026-27: the allowance decreases over 100,000.
+        british = ("allowance = max(0, 12570 - floor(max(0, salary - 100000) / 2))\ntaxable = max(0, salary - allowance)\n"
+                   "tax = round(brackets(taxable, {37700: 20%, 125140: 40%, above: 45%}))")
+        self.assertEqual([last(british, "tax", "GBP", salary=s) for s in (12570, 50270, 110000, 150000)], ["0.00", "7540.00", "33432.00", "53703.00"])
+        # Germany, § 32a EStG 2026: polynomials, continuous at each limit.
+        german = ("x = floor(income)\ny = (x - 12348) / 10000\nz = (x - 17799) / 10000\ntax = floor(0 if x <= 12348 else (914.51*y + 1400)*y if x <= 17799 "
+                  "else (173.10*z + 2397)*z + 1034.87 if x <= 69878 else 0.42*x - 11135.63 if x <= 277825 else 0.45*x - 19470.38)")
+        self.assertEqual([last(german, "tax", "EUR", income=i) for i in (12348, 17799, 17800, 69878, 69879)], ["0.00", "1034.00", "1035.00", "18213.00", "18213.00"])
+        # Currencies, roundings, Quebec's two taxes, conversion.
+        self.assertEqual([last("t = round(a / 3)", "t", c, a=10) for c in ("USD", "JPY", "KWD")], ["3.33", "3", "3.333"])
+        self.assertEqual(last("t = round(a, 0.05)", "t", "CHF", a="10.12"), "10.10")
+        self.assertEqual([last(f"t = {f}", "t", "USD", a="1234.567") for f in ("round(a, 2)", "round(a, 1)", "round(a, 0)", "round(a, -2)", "round(a, 100)", "floor(a)", "ceil(a, 0.01)")],
+                         ["1234.57", "1234.60", "1235.00", "1200.00", "1200.00", "1234.00", "1234.57"])
+        self.assertEqual(last("total = price + round(price * 5%) + round(price * 9.975%)", "total", "CAD", price=100), "114.98")
+        self.assertEqual(last('e = a * pick(cur, {"USD": 0.92, "EUR": 1})', "e", "EUR", a=100, cur="usd"), "92.00")
+        self.assertEqual(last("t = whole(x, {1000: 1%, 5000: 2%, above: 3%})", "t", "USD", x=5000), "100.00")
+        for bad in ("x = __import__('os')", "x = a.real", "x = (lambda: 1)()", "x = 9**9**9", "x = max(0, 12,570)", "x = missing", "x = floor(5, 2)", "x = brackets(5, {10: 20})",
+                    "x = brackets(50, {10: 20%})", "x = brackets(5, {20: 1%, 10: 2%})", "x = 1/0", "x = 1\nx = 2", "max = 3", "x", ""):
+            with self.assertRaises(tax.TaxError, msg=bad):
+                tax.run(bad, {"a": 1}, "EUR")
+
+    def test_mental_arithmetic(self):
+        """Amounts given with a percentage or a currency: an answer without a calculation is sent back."""
+        for text, want in (("CAD 249.99, GST 5% and QST 9.975%. Total?", True), ("12 % de 4 320 € ?", True), ("700万円の5%は？", True),
+                           ("What happened in 1789?", False), ("Write a poem in 3 lines", False), ("Is 5% a lot?", False)):
+            self.assertEqual(data.asks_calculation(text), want, text)
+        request = [agent.message("user", "CAD 249.99, GST 5% and QST 9.975%. Total?")]
+        self.assertTrue(data.used(request))
+        self.assertIn("283.37", data.unverified("You pay CAD 283.37", data.sources(request)))
+
+    def test_tax_tool(self):
+        rules = "allowance = 12570\ntaxable = max(0, salary - allowance)\ntax = round(taxable * 20%)"
+        said = [agent.message("user", "Allowance 12 570, rate 20 %, salary 30,000")]
+        with mock.patch.object(tools, "history", lambda: said), mock.patch.object(tools, "REGIMES", self.d / "regimes"):
+            text = tools.Tax(rules, {"salary": 30000}, "GBP")
+            self.assertIn("tax | 3486.00", text)
+            self.assertIn("NOTE t: 1000.00 at 10% = 100.00 + 500.00 at 20% = 100.00", tools.Tax("t = brackets(salary, {1000: 10%, above: 20%})", {"salary": 1500}))
+            self.assertNotIn("WARNING", text)
+            self.assertIn("WARNING not given by the user nor read in a source: 45%", tools.Tax("tax = salary * 45%", {"salary": 30000}))
+            with self.assertRaises(tools.Refusal):
+                tools.Tax(regime="UK employee")
+            self.ask.reset_mock()
+            tools.Tax(rules, currency="GBP", save_as="UK employee 2026")
+            self.ask.assert_called_once()
+            self.assertIn("tax | 3686.00", tools.Tax(regime="UK employee 2026", values={"salary": 31000}))
+            self.assertIn("tax | 4000.00", tools.Tax(regime="UK employee 2026", values={"salary": 30000, "allowance": 10000}))
+            (self.d / "staff.csv").write_text("Name;Salary;Currency\nAda;30000.10;GBP\nBob;12000;GBP\nTotal;42000.10;\n", encoding="utf-8")
+            text = tools.Tax(regime="UK employee 2026", path=str(self.d / "staff.csv"), save_to=str(self.d / "pay.xlsx"))
+            self.assertIn("TOTAL | 42000.10 |  | 17430.10 | 3486.02", text)
+            self.assertTrue((self.d / "pay.xlsx").is_file())
+            with self.assertRaisesRegex(tools.Refusal, "Line 2 of staff.csv.*Columns: name, salary, currency"):
+                tools.Tax("tax = wages * 20%", path=str(self.d / "staff.csv"))
 
     def test_finance_rules(self):
         # Official example of the French tax administration (BOI-BIC-AMT-20-20-30), to the euro.
