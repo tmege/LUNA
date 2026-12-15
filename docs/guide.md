@@ -1,0 +1,132 @@
+# Luna user guide
+
+To install Luna: [README](../README.md#installation)
+
+Luna is an assistant that works on your computer. Write (or talk) to her normally, in your language. You do not need to know anything about programming.
+
+## 1. Start
+
+1. Open the **Terminal**. On a Mac: ⌘ + Space, type `Terminal`, then Enter. On Windows: Start menu, type `PowerShell`, then Enter.
+2. Go to the folder of your documents: type `cd`, a space, drag the folder into the window, then Enter.
+3. Type `luna`, then Enter.
+
+Luna only works in this folder, so choose a specific one, not your whole computer.
+
+The first start takes up to a minute. After that, she answers much faster. To quit: `/exit`.
+
+## 2. Talk to her
+
+Write your request, then Enter. For example:
+
+- "What's in this folder?"
+- "Summarize contract.pdf in 5 points"
+- "Write a polite email to remind a client to pay"
+
+To show her a file, **drag it into the window**, or type `@` and choose it.
+
+| To… | Do… |
+|---|---|
+| interrupt her | Esc |
+| start a new line without sending | Ctrl + J |
+| change the subject | `/clear` |
+| go back to a past conversation | `/resume` |
+| see all the commands | `/help` |
+
+## 3. When she asks for permission
+
+Before changing a file or running a command, Luna shows what she wants to do:
+
+- **Yes**: this time.
+- **Yes, allow…** or **don't ask again**: yes, and stop asking for this case.
+- **No** (or Esc): tell her what to do instead.
+
+Read before you accept. Accepted too fast? `/undo` cancels her last file edit.
+
+Shift + Tab changes how free she is. Stay in `manual` at first. The `plan` mode is useful for a big request: she prepares a plan without touching anything.
+
+## 4. Accounts
+
+Put your files (FEC, Excel, CSV) in a folder, start Luna there, then ask:
+
+| You want to… | Say for example |
+|---|---|
+| check a journal | "Audit this FEC" |
+| see the result | "Put the income statement and the balance sheet in an Excel file" |
+| know who owes you money | "Which customers have not paid?" |
+| reconcile the bank | "Reconcile account 512 with bank.csv" |
+| question a table | "Total before tax per client in sales.xlsx" |
+| study a loan | "Loan of 200,000 over 20 years at 3.5%: what is the monthly payment?" |
+
+The balance sheet, income statement and VAT by month follow the French chart of accounts.
+
+## 5. Taxes, of any country
+
+Luna contains no tax rate, because they change every year. Give her your rules:
+
+> "UK employee, 2026-27: allowance 12,570, then 20% on the first 37,700 of taxable income, 40% above. My salary is 60,000. How much income tax?"
+
+This is an example: check the rules that apply to you. Then:
+
+- "Save this regime as UK employee 2026"
+- Later: "With my UK employee 2026 regime, how much for 72,000?"
+- On a file: "Apply these rules to each line of payroll.xlsx"
+
+Every currency works.
+
+## 6. Read her results safely
+
+The program calculates to the cent, but Luna can **misunderstand your request**. Three habits:
+
+1. **Look at the table shown above her answer**: it is the real calculation. If it differs from her sentence, trust the table.
+2. **Read the formulas** for taxes: is the cap in the right place? Does the rate apply to the right amount?
+3. **Never use a figure shown in red or with a warning (⚠)** before checking it.
+
+Luna is neither certified accounting software nor an accountant. Have what you declare checked.
+
+## 7. Create files
+
+- "Put this in an Excel file"
+- "Make a PDF report with an introduction and this table"
+- "Write this letter in letter.txt"
+
+Files arrive in the folder where you started Luna.
+
+## 8. Talk out loud
+
+Type `/voice`, then say "**Luna**, what time is it?". After an answer, you have a few seconds to go on without saying her name.
+
+- To interrupt her: "Luna, stop".
+- To finish: "Luna, good night", or Esc.
+
+The first time, on a Mac, let the Terminal use the microphone. Permissions are always given on the keyboard.
+
+## 9. Search the web
+
+It is off at start. Type `/web on` to turn it on, `/web off` to turn it off. The words you search then go to the internet.
+
+As soon as a conversation contains one of your files, the web is closed in it: nothing of your documents can leave. To search, open a new conversation with `/clear`.
+
+## 10. Her memory
+
+Say "Remember that I prefer short answers". She will use it next time. `/memory` shows what she noted. Never put a password there.
+
+## 11. Go faster
+
+- Ask for short answers.
+- Keep the window open: starting is the slowest moment.
+- To chat or write, the light model writes about twice as fast: type `ollama pull qwen3.5:9b` in the Terminal (8 GB, only once), then `/model qwen3.5:9b` in Luna. It makes more mistakes: go back to `/model qwen3.8:27b` for accounts, taxes and code.
+
+## 12. If something goes wrong
+
+| Problem | Solution |
+|---|---|
+| `luna` is not recognized | Close the window and open a new one |
+| "Model not found" or "Ollama is not installed" | Paste the installation line again: it repairs what is missing |
+| She is stuck or off topic | Esc, then say it differently. Otherwise `/clear` |
+| She refuses to read a file | Its name looks like a secret (password, key…): rename it if it holds none |
+| She is slow | Close heavy applications, and see "Go faster" |
+| The web search is closed | The conversation contains a file: `/clear` |
+
+## 13. What stays private
+
+Your files and conversations stay on your computer. Only the web search, if you turn it on, sends the words you search. Conversations are saved, unencrypted, in the `memory` folder of Luna: protect your computer session with a password.

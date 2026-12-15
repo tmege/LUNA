@@ -21,7 +21,7 @@ Independent project, not affiliated with Anthropic.
 - An internet connection is needed for the installation, then only for web searches. A microphone is needed for the voice only.
 - Macs with an Intel chip are not supported. Windows has [not been tried on a real computer yet](#what-was-tested).
 
-You do not need to know how to code, nor to check all this yourself: the installer does it, and changes nothing if your computer is not suitable. **[Install Luna](#installation)**
+You do not need to know how to code, nor to check all this yourself: the installer does it, and changes nothing if your computer is not suitable. **[Install Luna](#installation)**, then read the **[user guide](docs/guide.md)**.
 
 ## Features
 
@@ -156,6 +156,8 @@ December 2026.
 Not tried outside the Mac: the two recommended models, a graphics card, a microphone, and the AppArmor profile of recent Ubuntu. On Linux and Windows, iPhone photos (HEIC) are not read. Not supported: Macs with an Intel chip, Alpine Linux.
 
 ## Starting it
+
+New to Luna? The [user guide](docs/guide.md) goes step by step, with examples. What follows is the complete reference.
 
 | Command | Effect |
 |---|---|
@@ -325,7 +327,7 @@ In `manual` mode, a preview is shown before each file is created, and `/undo` ca
 | `manuals/`, `assets/` | programming manuals with their licenses, and the Silero speech detector (MIT license) |
 | `memory/`, `backups/` | notes, conversations and backups; never versioned |
 
-See also [the local model](docs/model.md).
+See also [the user guide](docs/guide.md) and [the local model](docs/model.md).
 
 ## Tests
 

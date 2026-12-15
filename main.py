@@ -59,7 +59,7 @@ COMMANDS = {
     "/init": "Create a LUNA.md file with instructions for this folder",
     "/memory": "Show saved notes",
     "/mode": "Choose what Luna may do without asking",
-    "/model": "Switch model",
+    "/model": "Switch model: choose in the list, or /model <name>",
     "/resume": "Resume a past conversation from this folder",
     "/think": "Turn thinking on or off (slower, better on hard problems)",
     "/undo": "Undo Luna's last file edit",
@@ -744,7 +744,10 @@ class App:
         elif name == "/model":
             names = core.installed_models()
             current = core.CONFIG["model"]
-            i = menu(names, names.index(current) if current in names else 0)
+            wanted = line[len(name):].strip()
+            if wanted and wanted not in names:
+                return say(f"  ⎿  {wanted} is not installed. Installed: {', '.join(names)}", "red")
+            i = names.index(wanted) if wanted else menu(names, names.index(current) if current in names else 0)
             if i is not None and names[i] != current:
                 core.unload(current)  # two models rarely fit in memory
                 core.CONFIG["model"] = names[i]

@@ -611,6 +611,16 @@ class Tests(unittest.TestCase):
             with self.assertRaises(tax.TaxError, msg=bad):
                 tax.run(bad, {"a": 1}, "EUR")
 
+    def test_model_by_name(self):
+        app = main.App()
+        with mock.patch.object(agent, "installed_models", lambda: ["big", "small"]), mock.patch.dict(agent.CONFIG, {"model": "big"}), \
+                mock.patch.object(agent, "unload"), mock.patch.object(agent, "can_see", lambda: True), main.console.capture() as out:
+            app.command("/model nothing")
+            self.assertEqual(agent.CONFIG["model"], "big")
+            app.command("/model small")
+            self.assertEqual(agent.CONFIG["model"], "small")
+        self.assertIn("nothing is not installed", out.get())
+
     def test_mental_arithmetic(self):
         """Amounts given with a percentage or a currency: an answer without a calculation is sent back."""
         for text, want in (("CAD 249.99, GST 5% and QST 9.975%. Total?", True), ("12 % de 4 320 € ?", True), ("700万円の5%は？", True),
