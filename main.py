@@ -554,7 +554,7 @@ class App:
             tools.ask, tools.mode = ask_aloud, "manual"  # anyone in the room can talk: edits always need the keyboard
             talk = voice.Conversation(ears, self.mouth, wake)
             say(f'  ⎿  Voice mode · say "{wake}", then your request · "{wake}, stop" to interrupt · esc to leave')
-            say("     Everything stays on this Mac, nothing is recorded. Permissions are given on the keyboard.")
+            say("     Everything stays on this computer, nothing is recorded. Permissions are given on the keyboard.")
             request = None
             while True:
                 if request is None:
@@ -799,7 +799,7 @@ class App:
     def shell(self, command):
         """Command typed by the user: runs directly, and the output joins the conversation."""
         try:
-            code, out = tools.run([os.environ.get("SHELL", "/bin/zsh"), "-c", command], visible=True)
+            code, out = tools.run([os.environ.get("SHELL") or "/bin/" + tools.SHELL, "-c", command], visible=True)
         except KeyboardInterrupt:
             return say("  ⎿  Interrupted", "red")
         except tools.Refusal as e:

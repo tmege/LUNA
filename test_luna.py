@@ -28,8 +28,8 @@ import web
 
 
 # Luna can run these tests itself, inside its own sandbox, which cannot contain another one.
-NESTED = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
-                        capture_output=True).returncode != 0
+NESTED = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"] if tools.MAC
+                        else ["bwrap", "--ro-bind", "/", "/", "--unshare-net", "true"], capture_output=True).returncode != 0
 sandbox = unittest.skipIf(NESTED, "already inside a sandbox")
 
 
@@ -434,13 +434,51 @@ class Tests(unittest.TestCase):
     @sandbox
     def test_isolation(self):
         """Commands cannot reach the clipboard or other programs, nor fill the memory."""
-        self.assertIn("Exit code 0\n0", tools.Bash("pbpaste | wc -c | tr -d ' '"))
+        if tools.MAC:
+            self.assertIn("Exit code 0\n0", tools.Bash("pbpaste | wc -c | tr -d ' '"))
         self.assertNotIn("reached", tools.Bash(f"kill -0 {os.getpid()} && echo reached"))
         with mock.patch.object(tools, "OUTPUT_LIMIT", 1000):
             code, out = tools.run(["/bin/sh", "-c", "echo start; yes | head -c 500000; echo end"])
         self.assertTrue(out.startswith("start") and out.endswith("end\n") and len(out) < 200_000)
         with self.assertRaises(tools.Refusal):
             tools.run(["/bin/sh", "-c", "yes"], timeout=0.5)
+
+    @sandbox
+    def test_isolation_rules(self):
+        """The same protections on macOS and Linux, seen from inside a command."""
+        work = self.d / "work"
+        (work / ".ssh").mkdir(parents=True), (work / "sub").mkdir()
+        for name in (".env", ".ssh/id_rsa", "sub/passwords.txt", "sub/key.pem"):
+            (work / name).write_text("SENTINEL")
+        (self.d / "outside.txt").write_text("SENTINEL")
+        (work / "ok.txt").write_text("visible")
+        tools.roots[:] = [work]
+        previous = os.getcwd()
+        os.chdir(work)
+        self.addCleanup(os.chdir, previous)
+
+        def out(command):
+            return tools.sandboxed(command)[1]
+        self.assertIn("visible", out("cat ok.txt; echo new > new.txt"))
+        self.assertEqual((work / "new.txt").read_text(), "new\n")
+        self.assertNotIn("SENTINEL", out("cat .env .ssh/id_rsa sub/passwords.txt sub/key.pem ../outside.txt; grep -r SENTINEL .. 2>/dev/null"))
+        out("echo broken > .env; echo broken > ../outside.txt; rm -rf .ssh ../outside.txt")
+        self.assertEqual([(work / n).read_text() for n in (".env", ".ssh/id_rsa", "../outside.txt")], ["SENTINEL"] * 3)
+        self.assertIn("refused", out(f"echo x > {tools.HOME}/luna-test-vanish && echo kept || echo refused"))  # not silently lost
+        self.assertFalse((tools.HOME / "luna-test-vanish").exists())
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            reach = f"{os.path.realpath(sys.executable)} -c 'import socket; socket.create_connection((\"127.0.0.1\", {server.getsockname()[1]}), 2); print(\"CONN\" + \"ECTED\")'"
+            self.assertNotIn("CONNECTED", out(reach))
+            with mock.patch.object(tools, "command_network", True):
+                self.assertIn("CONNECTED", out(reach))  # the check above is not empty
+        if not tools.MAC:
+            self.assertEqual(out("ls -A /run /mnt | grep -v : | tr -d '\\n'"), "")  # sockets of other programs, Windows disk
+            out("echo kept > /tmp/a")
+            self.assertIn("kept", out("cat /tmp/a"))
+            with mock.patch.object(tools, "MANY", 2), self.assertRaisesRegex(tools.Refusal, "too many files"):
+                tools.sandboxed("true")
+            with mock.patch.object(tools.shutil, "which", return_value=None), self.assertRaisesRegex(tools.Refusal, "bubblewrap"):
+                tools.sandboxed("echo never")
 
     def test_files_run_later(self):
         tools.mode = "auto"

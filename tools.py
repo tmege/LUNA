@@ -1,9 +1,11 @@
 """Tools Luna can use, and the rules that protect files and secrets."""
 import ast
+import atexit
 import base64
 import contextlib
 import datetime
 import difflib
+import io
 import json
 import os
 import re
@@ -11,6 +13,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -24,6 +27,10 @@ import finance
 import library
 import web as internet
 
+MAC = sys.platform == "darwin"
+WSL = bool(os.environ.get("WSL_DISTRO_NAME"))  # Linux inside Windows
+SYSTEM = "macOS" if MAC else "Linux, inside Windows (WSL): the Windows disk is /mnt/c" if WSL else "Linux"
+SHELL = "zsh" if MAC else "bash"
 BASE = Path(__file__).resolve().parent
 HOME = Path.home().resolve()
 NOTES = BASE / "memory" / "notes.md"
@@ -94,6 +101,11 @@ SECRETS = [
     r"/\.config/(gcloud|gh|op)(/|$)",
     r"/library/(keychains|cookies|passwords)(/|$)",
     r"/library/application support/(google/chrome|firefox|bravesoftware|1password|bitwarden)(/|$)",
+    r"/\.(mozilla|thunderbird|1password)(/|$)",
+    r"/\.config/(google-chrome|chromium|bravesoftware|microsoft-edge|vivaldi|1password|bitwarden|keepassxc|rclone)[^/]*(/|$)",
+    r"/\.local/share/(keyrings|kwalletd|gnome-keyring)(/|$)",
+    r"/snap/(firefox|chromium|bitwarden|1password)(/|$)",
+    r"/appdata/(local|locallow|roaming)(/|$)",
     r"/\.env[^/]*$",
     r"/[^/]*\.(env|pem|key|p12|pfx|kdbx|keystore|jks|ppk|asc|gpg|keychain|keychain-db)$",
     r"/id_(rsa|dsa|ecdsa|ed25519)[^/]*$",
@@ -158,6 +170,11 @@ def any_case(pattern):
 TOOLCHAINS = [".local", ".cargo", ".rustup", ".nvm", ".npm", ".pyenv", ".rbenv", ".bun", ".deno", ".volta", ".asdf",
               ".cache", ".gitconfig", ".config/git", "go", "Library/Caches", "Library/pnpm"]
 CACHES = [".npm", ".cache", ".cargo/registry", "Library/Caches"]
+if not MAC:  # on Linux, .local/share and .cache also hold the data of the user's applications
+    shared = [".cache/" + n for n in ("pip", "uv", "go-build", "yarn", "pnpm", "ms-playwright", "node", "pytest")]
+    TOOLCHAINS = [t for t in TOOLCHAINS if t not in (".local", ".cache") and not t.startswith("Library")] + [
+        ".local/bin", ".local/lib", ".local/share/uv", ".local/share/pnpm", ".local/share/mise", *shared]
+    CACHES = [".npm", ".cargo/registry", *shared]
 
 
 def sandbox_profile(read=(), write=()):
@@ -191,6 +208,73 @@ def sandbox_profile(read=(), write=()):
     return "\n".join(lines)
 
 
+MANY = 300_000  # files looked at, to find the secrets of the folders opened to a command
+
+
+def secrets_in(folder, deep=True):
+    """Secrets of a folder: bubblewrap hides paths, it knows no patterns. Packages are skipped, like on macOS."""
+    found, seen_files = [], 0
+    for base, dirs, files in os.walk(folder):
+        seen_files += len(files) + len(dirs)
+        if seen_files > MANY:
+            raise Refusal(f"{folder} holds too many files to protect its secrets. Open Luna in a more specific folder.")
+        hidden = [d for d in dirs if is_secret(os.path.join(base, d))]
+        found += [os.path.join(base, n) for n in [*hidden, *(f for f in files if is_secret(os.path.join(base, f)))]]
+        dirs[:] = [] if not deep and base != str(folder) else [d for d in dirs if d not in hidden and d not in ("node_modules", "site-packages", ".git")
+                                                              and not os.path.islink(os.path.join(base, d))]
+    return found
+
+
+def bubblewrap(read=(), write=()):
+    """Linux: same rules as sandbox_profile(). The command gets its own view of the disk, without network or other programs."""
+    write = [Path(p) for p in (*roots, *write)]
+    repo = [d / ".git" for r in write for d in r.parents if (d / ".git").exists() and d != HOME]
+    private = TEMPORARY / "tmp"
+    private.mkdir(exist_ok=True)
+    out = ["bwrap", "--die-with-parent", "--new-session", "--unshare-user-try", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--cap-drop", "ALL",
+           *([] if command_network else ["--unshare-net"]), "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+    # Personal folders, other disks, and the doors to other programs: session bus, keyring, Docker, Windows.
+    for p in dict.fromkeys(map(os.path.realpath, ["/home", "/root", "/mnt", "/media", "/run", "/var/run", HOME])):
+        if os.path.isdir(p):
+            out += ["--tmpfs", p]
+    out += ["--bind", str(private), "/tmp"]
+    if command_network and os.path.exists("/run/systemd/resolve"):
+        out += ["--ro-bind", "/run/systemd/resolve", "/run/systemd/resolve"]  # names of the internet
+    tools_folders = [HOME / t for t in TOOLCHAINS if (HOME / t).exists()]
+    opened = [(p, "--ro-bind") for p in [*tools_folders, *repo, *readable, *read]]
+    opened += [(HOME / c, "--bind") for c in CACHES if (HOME / c).is_dir()] + [(p, "--bind") for p in write]
+    # The folders that contain others first, otherwise they would cover them again.
+    for p, how in sorted(opened, key=lambda o: (len(Path(o[0]).resolve().parts), o[1] == "--bind")):
+        out += [how, str(Path(p).resolve()), str(p)]
+    for p in dict.fromkeys(str(Path(p)) for p, _ in opened):
+        if os.path.isdir(p):
+            for s in secrets_in(p, deep=Path(p) not in tools_folders):
+                if os.path.isdir(s) and not os.path.islink(s):
+                    out += ["--tmpfs", s]
+                elif os.path.isfile(s) and not os.path.islink(s):
+                    out += ["--ro-bind", "/dev/null", s]
+    for p in dict.fromkeys(map(os.path.realpath, ["/home", "/root", "/mnt", "/media", HOME])):  # a file written there would silently vanish
+        if os.path.isdir(p) and Path(p) not in [w.resolve() for w in write]:
+            out += ["--remount-ro", p]
+    return out
+
+
+TEMPORARY = None  # temporary folder of the commands, kept for the session
+
+
+def sandbox(command, read=(), write=(), folder=None):
+    """The full command line, isolated. Without isolation, nothing is run."""
+    global TEMPORARY
+    if MAC:
+        return ["/usr/bin/sandbox-exec", "-p", sandbox_profile(read, write), "/bin/zsh", "-f", "-c", command]
+    if not shutil.which("bwrap"):
+        raise Refusal("Commands are disabled: the isolation tool is missing. The user must install the bubblewrap package, or run install.sh again.")
+    if TEMPORARY is None:
+        TEMPORARY = Path(tempfile.mkdtemp(prefix="luna-"))
+        atexit.register(shutil.rmtree, TEMPORARY, ignore_errors=True)
+    return [*bubblewrap(read, write), "--chdir", str(folder or os.getcwd()), "/bin/bash", "--norc", "--noprofile", "-c", command]
+
+
 # ---------- Files ----------
 
 def load_text(p):
@@ -219,9 +303,23 @@ def LS(path="."):
 
 
 def shrink(p, size):
-    """Converts an image with the macOS 'sips' tool and returns it in base64."""
+    """Reduces an image and returns it in base64, with the macOS 'sips' tool (it also reads iPhone photos) or Pillow."""
     if p.stat().st_size > 100_000_000:
         raise Refusal("Image too large (over 100 MB).")
+    if not MAC:
+        from PIL import Image, ImageOps
+        if p.suffix.lower() == ".heic":
+            raise Refusal("iPhone photos (HEIC) can only be read on a Mac: convert it to JPEG first.")
+        try:
+            with Image.open(p) as source:
+                image, sides = ImageOps.exif_transpose(source), list(source.size)
+                image.thumbnail((size, size))
+                kind = "PNG" if p.suffix.lower() in (".png", ".gif") else "JPEG"
+                out = io.BytesIO()
+                image.convert("RGBA" if kind == "PNG" else "RGB").save(out, kind)
+        except (OSError, ValueError, Image.DecompressionBombError):
+            raise Refusal("This image cannot be read (damaged or unknown format).") from None
+        return base64.b64encode(out.getvalue()).decode(), sides
     code, out = run(["/usr/bin/sips", "-g", "pixelWidth", "-g", "pixelHeight", str(p)], timeout=30)
     sides = [int(n) for n in re.findall(r"pixel(?:Width|Height): (\d+)", out)]
     if code or len(sides) != 2:
@@ -502,7 +600,7 @@ def PDF(path, markdown):
 def runs_later(p):
     """Files that other programs execute by themselves, outside the sandbox: always ask."""
     return ".git" in p.parts or p.name in (".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".profile") \
-        or "LaunchAgents" in p.parts
+        or "LaunchAgents" in p.parts or (".config" in p.parts and {"autostart", "systemd"} & set(p.parts))
 
 
 def apply(p, old, new):
@@ -548,7 +646,7 @@ def show_diff(lines):
 
 # ---------- Web ----------
 
-OWN = ("Web", "Docs", "Remember")  # tools that read nothing from the Mac
+OWN = ("Web", "Docs", "Remember")  # tools that read nothing from the computer
 
 
 def private(messages):
@@ -572,7 +670,7 @@ def Web(search="", url="", offset=0):
         raise Refusal("Web search is off. The user can turn it on with /web on.")
     if private(history()):
         raise Refusal("The web is closed in this conversation: it contains files or command outputs, and nothing of them may "
-                      "leave the Mac. Tell the user to start a new conversation with /clear for web searches.")
+                      "leave the computer. Tell the user to start a new conversation with /clear for web searches.")
     try:
         return internet.page(url, offset) if url else internet.search(search)
     except internet.WebError as e:
@@ -668,7 +766,7 @@ def Bash(command):
             ask_access(p)
     allow_command(command, os.getcwd(), "Bash command", "Do you want to run this command?")
     code, out = sandboxed(command, read=outside)
-    if code and re.search("operation not permitted|permission denied", out, re.I):
+    if code and re.search("operation not permitted|permission denied|read-only file system", out, re.I):
         out = out[:MAX_OUTPUT - 500] + ("\nNOTE: commands can only write in the working folder, and have no access to "
                                         "secrets or network. To write elsewhere, the user can type /add-dir <folder>.")
     return f"Exit code {code}\n{out}"
@@ -691,7 +789,7 @@ def outside_paths(command):
                 continue
             try:
                 p = Path(os.path.abspath(os.path.expanduser(part))).resolve()
-                personal = inside(p, [HOME, Path("/Volumes"), Path("/Users")]) and p.exists()
+                personal = inside(p, [HOME, *map(Path, ("/Volumes", "/Users") if MAC else ("/home", "/root", "/mnt", "/media", "/run/media"))]) and p.exists()
             except (OSError, ValueError, RuntimeError):
                 continue
             known = [*roots, *readable, *(HOME / t for t in TOOLCHAINS)]
@@ -714,9 +812,11 @@ def allow_command(command, folder, title, question):
 
 def sandboxed(command, folder=None, timeout=120, read=(), write=()):
     env = {k: v for k, v in os.environ.items()
-           if not re.search(r"KEY|TOKEN|SECRET|PASS|CREDENTIAL|AUTH", k, re.I)}
-    return run(["/usr/bin/sandbox-exec", "-p", sandbox_profile(read, write), "/bin/zsh", "-f", "-c", command],
-               env, timeout, folder, visible=True)
+           if not re.search(r"KEY|TOKEN|SECRET|PASS|CREDENTIAL|AUTH|WSL_INTEROP|DBUS|_SOCK$", k, re.I)}
+    code, out = run(sandbox(command, read, write, folder), env, timeout, folder, visible=True)
+    if not MAC and code and out.startswith("bwrap: "):
+        raise Refusal(f"Commands are disabled: the isolation does not work on this system ({out.strip()[:200]}). The user can run install.sh again to repair it.")
+    return code, out
 
 
 # ---------- Notes ----------
@@ -789,12 +889,12 @@ TOOLS = [
          path="File path", content="Full content"),
     tool(Edit, "Replaces one unique passage of a file you have read.", ["path", "old_text", "new_text"],
          path="File path", old_text="Exact passage to replace, without line numbers", new_text="New passage"),
-    tool(Bash, "Runs a zsh command in the working folder. No network, no secrets, no writing elsewhere.", ["command"],
+    tool(Bash, f"Runs a {SHELL} command in the working folder. No network, no secrets, no writing elsewhere.", ["command"],
          command="Full command"),
     tool(Docs, "Official programming documentation, offline: " + ", ".join(library.SETS) + ". Search with query, then read a whole "
          "section with page if the extract is not enough. Use it BEFORE answering whenever a version, an option, a signature, a "
          "default value or a recent feature matters: your memory is often wrong on these.", [],
-         query="Exact name (itertools.batched) or a few English keywords", language="The language of the question, among the names above: bash for Bash, even if the terminal uses zsh",
+         query="Exact name (itertools.batched) or a few English keywords", language="The language of the question, among the names above: bash for Bash, even if the terminal uses another shell",
          page="Name in brackets of a result: python/library/itertools#itertools.batched",
          offset={"type": "integer", "description": "To read further"}),
     tool(Web, "Searches the web (DuckDuckGo), or reads a page. For recent facts, news, recipes, prices, documentation. "

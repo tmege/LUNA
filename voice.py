@@ -8,6 +8,7 @@ import os
 import queue
 import re
 import subprocess
+import sys
 import threading
 import time
 import unicodedata
@@ -211,6 +212,25 @@ class Heard:
         self.text, self.start, self.end = text, start, end
 
 
+class Detector:
+    """Tells whether someone is speaking: the Silero model, 32 ms at a time."""
+    def __init__(self):
+        import numpy as np
+        import onnxruntime as ort
+        options = ort.SessionOptions()
+        options.inter_op_num_threads = options.intra_op_num_threads = 1
+        self.np = np
+        self.model = ort.InferenceSession(str(Path(__file__).resolve().parent / "assets" / "silero_vad.onnx"), options, providers=["CPUExecutionProvider"])
+        self.state, self.context = np.zeros((2, 1, 128), np.float32), np.zeros((1, 64), np.float32)
+
+    def process(self, samples):
+        np = self.np
+        heard = np.concatenate([self.context, np.asarray(samples, np.float32).reshape(1, -1)], axis=1)
+        out, self.state = self.model.run(None, {"input": heard, "state": self.state, "sr": np.array(RATE, np.int64)})
+        self.context = heard[:, -64:]  # the model expects the end of the previous piece
+        return float(out[0, 0])
+
+
 def load_ears():
     import onnx_asr
     import onnxruntime
@@ -235,13 +255,12 @@ class Ears:
         try:
             os.environ["HF_HUB_OFFLINE"] = "1"  # the model is already here: no network access
             import numpy as np
-            from silero_vad_lite import SileroVAD
             model = load_ears()
 
             def transcribe(samples):
                 return model.recognize(samples, sample_rate=RATE).strip()
             transcribe(np.zeros(RATE, np.float32))
-            detector = SileroVAD(RATE)
+            detector = Detector()
             if self.source is None:
                 import sounddevice as sd
                 stream = sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=FRAME,
@@ -268,7 +287,7 @@ class Ears:
             except queue.Empty:
                 continue
             self.level = max(self.level * 0.999, float(np.abs(frame).max()))
-            talking = detector.process(memoryview(np.ascontiguousarray(frame, np.float32))) > (0.35 if speech else 0.5)
+            talking = detector.process(frame) > (0.35 if speech else 0.5)
             if not speech:
                 before = (before + [frame])[-12:]  # keeps the very beginning of the word
                 voiced = voiced + 1 if talking else 0
@@ -335,13 +354,19 @@ def is_order(text, pattern):
 
 
 def chime(name="Tink"):
+    if sys.platform != "darwin":  # no system sounds to rely on: a short note
+        import numpy as np
+        import sounddevice as sd
+        t = np.linspace(0, 0.12, 2880, endpoint=False)
+        with contextlib.suppress(Exception):  # a missing sound must not end the conversation
+            sd.play((0.2 * np.sin(2 * np.pi * (880 if name == "Tink" else 587) * t) * np.exp(-t * 25)).astype("float32"), 24000)
+        return
     subprocess.Popen(["/usr/bin/afplay", f"/System/Library/Sounds/{name}.aiff"], stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL)
 
 
 def setup(voices):
     """Downloads the models once. The only step that uses the network."""
-    import sys
     # The default accelerated download can hang forever when the connection drops: use plain HTTP, with a time limit.
     os.environ.update(HF_HUB_DISABLE_XET="1", HF_HUB_DOWNLOAD_TIMEOUT="30")
     print("Speech recognition (about 700 MB)…", flush=True)

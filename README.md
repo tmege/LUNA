@@ -2,13 +2,13 @@
 
 **L**ocal **U**niversal **N**eural **A**ssistant
 
-A personal assistant in your terminal, in the style of Claude Code, that runs entirely on your Mac with [Ollama](https://ollama.com). She reads your files, does calculations, writes documents, runs commands and can talk with you. She answers in the language you use.
+A personal assistant in your terminal, in the style of Claude Code, that runs entirely on your computer (macOS, Linux, Windows) with [Ollama](https://ollama.com). She reads your files, does calculations, writes documents, runs commands and can talk with you. She answers in the language you use.
 
 Independent project, not affiliated with Anthropic.
 
 ## Features
 
-Everything below runs on your Mac. Once installed, Luna works without any connection.
+Everything below runs on your computer. Once installed, Luna works without any connection.
 
 **Conversation**
 - Answers in the language you use; understands text, images, PDF, code, CSV, Excel and French FEC files (`@file` or drag and drop)
@@ -17,7 +17,7 @@ Everything below runs on your Mac. Once installed, Luna works without any connec
 
 **Web search** (off until you turn it on)
 - Searches the web and reads pages: news, recipes, weather, prices, versions, documentation; gives its sources
-- Closed in any conversation that contains your files, so that nothing of them can leave the Mac
+- Closed in any conversation that contains your files, so that nothing of them can leave the computer
 
 **Voice**
 - Wakes up at "Luna", understands 25 European languages, answers out loud in yours (English and French voices included)
@@ -48,7 +48,7 @@ Everything below runs on your Mac. Once installed, Luna works without any connec
 
 **Code and commands**
 - Reads, searches, writes and edits files, with a preview before each change; `/undo` and automatic backups
-- Runs commands in the macOS sandbox, without network or access to secrets
+- Runs commands in isolation (macOS sandbox, bubblewrap on Linux and Windows), without network or access to secrets
 - Finds and runs the project's tests after a change, then fixes failures
 
 **Control**
@@ -59,7 +59,11 @@ Everything below runs on your Mac. Once installed, Luna works without any connec
 
 ## Installation
 
-You need a Mac with an Apple chip (M1 or later), at least 16 GB of memory (32 GB recommended) and 12 to 25 GB of free disk space.
+Luna runs on **macOS**, **Linux** and **Windows**. The installer first checks the computer: system, processor, memory, disk, connection and needed programs. It then installs what is missing. If something essential is not right, it says so and stops before changing anything.
+
+### Mac
+
+An Apple chip (M1 or later), macOS 14 or later, 16 GB of memory (32 GB recommended).
 
 1. Open the **Terminal**: press ⌘ + Space, type `Terminal`, then Enter.
 2. Paste this line, then Enter:
@@ -68,19 +72,46 @@ You need a Mac with an Apple chip (M1 or later), at least 16 GB of memory (32 GB
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/tmege/luna/main/install.sh)"
 ```
 
-3. Let it work. If it asks for a password, it is the one of your Mac, to install [Homebrew](https://brew.sh). Nothing shows while you type it: this is normal. The download takes from a few minutes to several hours, depending on your connection.
-4. When you see `luna is installed`, open a **new** Terminal window. Type `cd` and a space, drag the folder you want to work on into the window, press Enter. Then type `luna` and press Enter.
+### Linux
+
+Ubuntu, Debian, Fedora, Arch, openSUSE or a distribution derived from them, on x86_64 or ARM; 16 GB of memory, or a graphics card of 8 GB. Same line as on the Mac, in a terminal. If `curl` itself is missing, install it first (`sudo apt install curl`).
+
+### Windows
+
+Windows 10 (version 2004 or later) or 11, 16 GB of memory; 32 GB, or a graphics card of 8 GB, recommended. Luna runs inside [WSL](https://learn.microsoft.com/windows/wsl/about), the Linux made by Microsoft for Windows, which the installer sets up.
+
+1. Open the Start menu, type `PowerShell`, then Enter.
+2. Paste this line, then Enter:
+
+```powershell
+irm https://raw.githubusercontent.com/tmege/luna/main/install.ps1 | iex
+```
+
+3. If Windows asks to restart, do it, then paste the same line again. You will also be asked to choose a name and a password for Linux. With less than 24 GB of memory, the installer lets Linux use three quarters of it (`.wslconfig`, in your user folder).
+
+### Then, on every system
+
+Let it work. If it asks for a password, nothing shows while you type it: this is normal. The download takes from a few minutes to several hours, depending on your connection; keep the computer awake. When you see `Luna is installed`, open a **new** terminal window, type `cd` and a space, drag the folder you want to work on into the window, press Enter. Then type `luna` and press Enter.
 
 If something is interrupted or fails, paste the same line: the installation resumes. **To update**, paste the same line too.
 
-| Memory of the Mac | Model installed | Download |
+| Computer | Model installed | Download |
 |---|---|---|
-| 32 GB or more | `qwen3.8:27b` | 18 GB |
-| 16 to 31 GB | `qwen3.5:9b`, lighter | 8 GB |
+| Mac with 32 GB or more; graphics card of 24 GB | `qwen3.8:27b` | 18 GB |
+| The others | `qwen3.5:9b`, lighter | 8 GB |
 
-**The light model is for conversation, writing and simple tasks, not for accounting**: in our tests it got 14 of 20 accounting questions right, while the large one got 10 of 10. It sometimes answers in the wrong language. Its memory use was measured (8 to 9 GB), but it has not been tried on an actual 16 GB Mac.
+**The light model is for conversation, writing and simple tasks, not for accounting**: in our tests it got 14 of 20 accounting questions right, while the large one got 10 of 10. It sometimes answers in the wrong language. Its memory use was measured (8 to 9 GB), but it has not been tried on an actual 16 GB Mac. Without a graphics card, on Linux and Windows, answers are slow.
 
-What the script installs: Homebrew, [Ollama](https://ollama.com) and [uv](https://docs.astral.sh/uv/) if they are missing, Luna in `~/luna`, the language and voice models, and the `luna` command. It adds one line to `~/.zshrc` if needed. From a copy of the project, `./install.sh` does the same in place, and `./install.sh --no-voice` leaves the voice out, and `--no-docs` the programming documentation.
+From a copy of the project:
+
+```sh
+./install.sh --check      # only lists what is there and what is missing, changes nothing
+./install.sh --no-voice   # without the voice; --no-docs: without the programming documentation
+```
+
+What is installed if missing: [Ollama](https://ollama.com) and [uv](https://docs.astral.sh/uv/) everywhere; [Homebrew](https://brew.sh) on the Mac; on Linux, with the package manager, git, Python, certificates, zstd, [bubblewrap](https://github.com/containers/bubblewrap) (which isolates the commands), fonts, PortAudio and pciutils. Then Luna in `~/luna`, her models, and the `luna` command. If needed, one line is added to the settings of your shell, and on recent Ubuntu, a security profile that lets bubblewrap work.
+
+**What was tested**: being completed.
 
 **To uninstall**: run `ollama rm` followed by the name of the model, then delete the `~/luna` folder (it also holds your notes and conversations) and `~/.local/bin/luna`.
 
@@ -125,7 +156,7 @@ The voice is installed with the rest (about 800 MB). Type `/voice` in a conversa
 - After an answer, you have 7 seconds to go on without saying her name again.
 - "**Luna, stop**" interrupts her. "Luna, good night" or Esc leaves voice mode and closes the microphone.
 
-The first time, macOS asks to let your terminal use the microphone.
+The first time, macOS asks to let your terminal use the microphone. On Windows, sound goes through WSLg, included in recent versions of WSL.
 
 **Languages.** She understands [25 European languages](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) and speaks with the voice of the language you use. English and French voices are included. To add another, pick one from [the list](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/VOICES.md), write it in `config.local.json`, then run `luna --setup-voice`:
 
@@ -135,11 +166,11 @@ The first time, macOS asks to let your terminal use the microphone.
 
 The spoken language is detected among English, French, Spanish, German, Italian and Portuguese. Voice commands such as "stop" exist in English and French.
 
-**Privacy.** While voice mode is on, everything said near the microphone is transcribed on your Mac, to look for "Luna". The rest is forgotten at once: no sound and no text is saved. Requests made to Luna are kept with the conversation, like a typed message.
+**Privacy.** While voice mode is on, everything said near the microphone is transcribed on your computer, to look for "Luna". The rest is forgotten at once: no sound and no text is saved. Requests made to Luna are kept with the conversation, like a typed message.
 
 **Safety.** Luna does not recognize who is talking. Voice mode therefore goes back to `manual`, and permissions are given on the keyboard. She can still read the files of the working folder out loud.
 
-**Limits.** A sentence that starts with "Luna" wakes her, even if you are talking about someone else. With the speakers of the Mac, interrupting her while she talks is less reliable than with headphones. `wake_word` in `config.local.json` changes the word.
+**Limits.** A sentence that starts with "Luna" wakes her, even if you are talking about someone else. With the speakers of the computer, interrupting her while she talks is less reliable than with headphones. `wake_word` in `config.local.json` changes the word.
 
 Built with [onnx-asr](https://github.com/istupakov/onnx-asr) and Parakeet v3 (listening), Silero (speech detection) and [Piper](https://github.com/OHF-Voice/piper1-gpl) (speaking).
 
@@ -163,7 +194,7 @@ We measured it on 20 precise questions (versions, options, recent features), wit
 
 Off at start. Type `/web on` in a conversation, or run `luna --web`. To keep it on, add `"web": true` to `config.local.json`.
 
-- **What leaves your Mac**: the words searched, sent to [DuckDuckGo](https://duckduckgo.com), and the addresses of the pages read, sent to their sites. Luna introduces herself to sites as "Luna".
+- **What leaves your computer**: the words searched, sent to [DuckDuckGo](https://duckduckgo.com), and the addresses of the pages read, sent to their sites. Luna introduces herself to sites as "Luna".
 - **Your files stay closed to it**: as soon as a conversation contains a file, a folder, a calculation or a command output, the web is closed for that conversation. `/clear` starts a new one. Your saved notes, `LUNA.md` and the name of the working folder are still known to Luna: do not put anything confidential in them if you use the web.
 - **Pages are not trusted**: a page can contain false information, or text written to manipulate an assistant. Once a page is read, Luna asks before any edit, command or new note, whatever the mode.
 - **No local network**: only public internet addresses, on the usual ports. Your router, printer or connected devices cannot be reached.
@@ -219,7 +250,7 @@ The calculation is exact, but the model can choose the **wrong calculation**: wr
 
 ## Creating files
 
-- **CSV and Excel**: "Put the revenue per client in revenue.xlsx". The result goes straight into the file, without being copied by the model. Figures, dates and CSV separators follow the region of your Mac. To choose: `"region"` in `config.local.json`, `"us"`, `"uk"` or `"eu"`.
+- **CSV and Excel**: "Put the revenue per client in revenue.xlsx". The result goes straight into the file, without being copied by the model. Figures, dates and CSV separators follow the region of your computer. To choose: `"region"` in `config.local.json`, `"us"`, `"uk"` or `"eu"`.
 - **PDF**: "Make a PDF report with an introduction and this table". Tables come straight from the calculations; **the text around them is written by the model and must be reviewed** (it once wrote "a third" for 38%).
 
 In `manual` mode, a preview is shown before each file is created, and `/undo` cancels it. A replaced file is first copied into `backups/`. Invoices are not supported: no numbering, legal notices or electronic invoicing.
@@ -227,7 +258,7 @@ In `manual` mode, a preview is shown before each file is created, and `/undo` ca
 ## Limits of the protection
 
 - Secrets are recognized by their **name or location** (`.env`, `.ssh`, `*.pem`, "password"…). A password in a file with an ordinary name is not detected.
-- Luna's commands run in the macOS sandbox: no network, no secrets, no reading in the rest of your home folder (except installed programs), no clipboard, and writing only in the working folder, temporary files and the caches of development tools. In that folder, they can modify or delete without a backup.
+- Luna's commands run in isolation, with the macOS sandbox, or bubblewrap on Linux and Windows: no network, no secrets, no reading in the rest of your home folder (except installed programs), no clipboard, and writing only in the working folder, temporary files and the caches of development tools. In that folder, they can modify or delete without a backup. If the isolation does not work on a system, Luna refuses to run commands.
 - Commands that you run with `!` are not sandboxed.
 - Spotting risky commands is a help, not a guarantee. Read a script before you run it yourself: outside Luna, nothing limits it.
 - `backups/` keeps every replaced file, and is never emptied: delete its content when you like.
@@ -240,7 +271,7 @@ In `manual` mode, a preview is shown before each file is created, and `/undo` ca
 | `prompt.md` | the assistant's instructions |
 | `config.json` | default settings |
 | `config.local.json` | your settings: they take priority and updates keep them |
-| `install.sh` | installation and update |
+| `install.sh`, `install.ps1` | installation and update: macOS and Linux, Windows |
 | `memory/`, `backups/` | notes, conversations and backups; never versioned |
 
 See also [the local model](docs/model.md).

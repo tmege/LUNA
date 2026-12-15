@@ -1,4 +1,4 @@
-"""Offline programming documentation: official manuals, downloaded once, then searched on this Mac.
+"""Offline programming documentation: official manuals, searched on this computer.
 
 Most sets come from DevDocs (https://devdocs.io), which republishes official documentation in a clean form; a few come
 from their public repositories. Their text is in manuals/, compressed, each under its own license (manuals/LICENSES.md).
@@ -298,7 +298,7 @@ def pack():
 
 
 def unpack(name):
-    """Builds a set from the repository. Returns None if this Mac already has it, or a newer one."""
+    """Builds a set from the repository. Returns None if this computer already has it, or a newer one."""
     file = MANUALS / f"{name}.xz"
     if not file.is_file():
         raise LibraryError("not in this copy of Luna. Try: luna --update-docs " + name)
@@ -390,7 +390,7 @@ def connect(name):
 
 
 def installed():
-    """{name: {label, version, …}} of the sets on this Mac."""
+    """{name: {label, version, …}} of the sets on this computer."""
     out = {}
     for name in SETS:
         if (FOLDER / f"{name}.db").is_file():

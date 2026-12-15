@@ -1,5 +1,5 @@
 onnx-asr[cpu,hub]>=0.13
-silero-vad-lite>=0.4
+onnxruntime
 piper-tts>=1.9
 sounddevice>=0.5
 numpy

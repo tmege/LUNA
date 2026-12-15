@@ -1,6 +1,6 @@
 # The local model
 
-Luna uses **Qwen3.8-27B**, published by Qwen (Alibaba) and run by Ollama on your machine. On Macs with less than 32 GB of memory, the installer picks `qwen3.5:9b` instead.
+Luna uses **Qwen3.8-27B**, published by Qwen (Alibaba) and run by Ollama on your machine. On Macs with less than 32 GB of memory, and on Linux and Windows computers without a graphics card of 24 GB, the installer picks `qwen3.5:9b` instead.
 
 ## At a glance
 
@@ -23,7 +23,7 @@ Sources: [Qwen's model card](https://huggingface.co/Qwen/Qwen3.8-27B), [Ollama p
 - **PDFs with text**: the text is extracted, page by page.
 - **Scanned PDFs**: pages are shown to the model as images, 3 at most at a time.
 - Password-protected PDFs are not read.
-- Everything is processed on your Mac. Images that were read are saved with the conversation, in `memory/sessions/`.
+- Everything is processed on your computer. Images that were read are saved with the conversation, in `memory/sessions/`.
 
 The model can misread a digit: check important amounts.
 
@@ -50,10 +50,10 @@ The model never acts directly: `tools.py` applies the safety rules.
 
 ## Privacy
 
-- The model runs on your Mac. Luna only contacts `127.0.0.1`, unless web search is on.
+- The model runs on your computer. Luna only contacts `127.0.0.1`, unless web search is on.
 - When Luna starts Ollama, it turns off its cloud features (`OLLAMA_NO_CLOUD=1`). If you start Ollama another way, this setting does not apply.
 - The internet is only used to install, update and download models, and for web search when you turn it on (see the README).
-- Conversations are saved on your Mac, in `memory/sessions/`, so that you can resume them. They also contain the content of the files that were read. They are neither encrypted nor sent anywhere, and you can delete these files whenever you like.
+- Conversations are saved on your computer, in `memory/sessions/`, so that you can resume them. They also contain the content of the files that were read. They are neither encrypted nor sent anywhere, and you can delete these files whenever you like.
 
 ## Settings
 
@@ -124,6 +124,6 @@ Then put `{"model": "NAME"}` in `config.local.json`. The model must have the "to
 | "Model not found" | run the installer again |
 | "Ollama is not responding" | run `ollama serve` and read the error |
 | Slow first message | normal: the model is being loaded into memory |
-| Slow Mac | lower `context`, or use a smaller model |
+| Slow computer | lower `context`, or use a smaller model |
 | Free the memory now | `ollama stop qwen3.8:27b` |
 | See what is loaded | `ollama ps` |

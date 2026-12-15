@@ -2,12 +2,23 @@
 import csv
 import datetime
 import io
+import os
 import re
 import subprocess
+import sys
 from decimal import Decimal
 from xml.sax.saxutils import escape
 
-FONTS = "/System/Library/Fonts/Supplemental/"
+# Families of fonts with accents and the euro sign: macOS, then those of Linux. Text, bold, italic, bold italic, code.
+FONTS = [["/System/Library/Fonts/Supplemental/" + f + ".ttf" for f in ("Arial", "Arial Bold", "Arial Italic", "Arial Bold Italic", "Courier New")]]
+FONTS += [[f"{folder}/{f}.ttf" for f in (f"{n}Sans-{r}", f"{n}Sans-Bold", f"{n}Sans-{i}", f"{n}Sans-Bold{i}", f"{n}{m}")]
+          for folder, n, r, i, m in [
+              *((f, "Liberation", "Regular", "Italic", "Mono-Regular") for f in (
+                  "/usr/share/fonts/truetype/liberation", "/usr/share/fonts/truetype/liberation2", "/usr/share/fonts/liberation",
+                  "/usr/share/fonts/liberation-sans", "/usr/share/fonts/liberation-fonts", "/usr/share/fonts/truetype")),
+              *((f, "DejaVu", "", "Oblique", "SansMono") for f in (
+                  "/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/TTF", "/usr/share/fonts/dejavu", "/usr/share/fonts/dejavu-sans-fonts",
+                  "/usr/share/fonts/truetype"))]]
 ACCENT = "#1f4e79"
 
 
@@ -16,11 +27,12 @@ DATES = {"us": "%m/%d/%Y", "uk": "%d/%m/%Y", "eu": "%d/%m/%Y"}
 
 
 def region():
-    """How this Mac writes figures: us 1,234.50 and 12/31/2026, uk 1,234.50 and 31/12/2026, eu 1 234,50."""
+    """How this computer writes figures: us 1,234.50 and 12/31/2026, uk 1,234.50 and 31/12/2026, eu 1 234,50."""
     global REGION
     if REGION is None:
         try:
-            locale = subprocess.run(["/usr/bin/defaults", "read", "-g", "AppleLocale"], capture_output=True, text=True,
+            locale = next((v for v in map(os.environ.get, ("LC_ALL", "LC_NUMERIC", "LANG")) if v), "") if sys.platform != "darwin" else \
+                subprocess.run(["/usr/bin/defaults", "read", "-g", "AppleLocale"], capture_output=True, text=True,
                                     timeout=5).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             locale = ""
@@ -146,9 +158,9 @@ def to_pdf(markdown):
     from reportlab.platypus import (CondPageBreak, HRFlowable, ListFlowable, ListItem, Paragraph, Preformatted,
                                     SimpleDocTemplate, Spacer, Table, TableStyle)
     if "Text" not in pdfmetrics.getRegisteredFontNames():
-        for name, file in (("Text", "Arial"), ("Text-B", "Arial Bold"), ("Text-I", "Arial Italic"),
-                           ("Text-BI", "Arial Bold Italic"), ("Code", "Courier New")):
-            pdfmetrics.registerFont(TTFont(name, f"{FONTS}{file}.ttf"))
+        files = next((f for f in FONTS if all(map(os.path.exists, f))), ["Vera.ttf", "VeraBd.ttf", "VeraIt.ttf", "VeraBI.ttf", "Vera.ttf"])
+        for name, file in zip(("Text", "Text-B", "Text-I", "Text-BI", "Code"), files, strict=True):  # Vera comes with reportlab
+            pdfmetrics.registerFont(TTFont(name, file))
         pdfmetrics.registerFontFamily("Text", normal="Text", bold="Text-B", italic="Text-I", boldItalic="Text-BI")
     glyphs = pdfmetrics.getFont("Text").face.charToGlyph
     markdown = markdown.replace(" ", " ").replace("‑", "-")
