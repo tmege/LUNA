@@ -11,7 +11,7 @@ from xml.sax.saxutils import escape
 
 # Families of fonts with accents and the euro sign: macOS, then those of Linux. Text, bold, italic, bold italic, code.
 FONTS = [["/System/Library/Fonts/Supplemental/" + f + ".ttf" for f in ("Arial", "Arial Bold", "Arial Italic", "Arial Bold Italic", "Courier New")]]
-FONTS += [[f"{folder}/{f}.ttf" for f in (f"{n}Sans-{r}", f"{n}Sans-Bold", f"{n}Sans-{i}", f"{n}Sans-Bold{i}", f"{n}{m}")]
+FONTS += [[f"{folder}/{f}.ttf".replace("-.", ".") for f in (f"{n}Sans-{r}", f"{n}Sans-Bold", f"{n}Sans-{i}", f"{n}Sans-Bold{i}", f"{n}{m}")]
           for folder, n, r, i, m in [
               *((f, "Liberation", "Regular", "Italic", "Mono-Regular") for f in (
                   "/usr/share/fonts/truetype/liberation", "/usr/share/fonts/truetype/liberation2", "/usr/share/fonts/liberation",

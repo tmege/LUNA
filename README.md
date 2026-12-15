@@ -111,7 +111,16 @@ From a copy of the project:
 
 What is installed if missing: [Ollama](https://ollama.com) and [uv](https://docs.astral.sh/uv/) everywhere; [Homebrew](https://brew.sh) on the Mac; on Linux, with the package manager, git, Python, certificates, zstd, [bubblewrap](https://github.com/containers/bubblewrap) (which isolates the commands), fonts, PortAudio and pciutils. Then Luna in `~/luna`, her models, and the `luna` command. If needed, one line is added to the settings of your shell, and on recent Ubuntu, a security profile that lets bubblewrap work.
 
-**What was tested**: being completed.
+**What was tested** (December 2026)
+
+| System | Result |
+|---|---|
+| macOS, Apple chip, 32 GB | used every day |
+| Ubuntu 24.04, Fedora (ARM, in containers) | complete installation with a very small model, then a question, a calculation, a PDF, the manuals and the isolation. Speech models tried on Ubuntu, with a synthetic voice |
+| Debian, openSUSE, Arch, Ubuntu 22.04 (in containers) | detection and installation of the needed system packages only |
+| Windows | `install.ps1` run against a simulated Windows only. **Not yet tried on a real Windows computer** |
+
+Not tried outside the Mac: the two recommended models, a graphics card, a microphone, and the AppArmor profile of recent Ubuntu. On Linux and Windows, iPhone photos (HEIC) are not read. Not supported: Macs with an Intel chip, Alpine Linux.
 
 **To uninstall**: run `ollama rm` followed by the name of the model, then delete the `~/luna` folder (it also holds your notes and conversations) and `~/.local/bin/luna`.
 
@@ -272,6 +281,7 @@ In `manual` mode, a preview is shown before each file is created, and `/undo` ca
 | `config.json` | default settings |
 | `config.local.json` | your settings: they take priority and updates keep them |
 | `install.sh`, `install.ps1` | installation and update: macOS and Linux, Windows |
+| `manuals/`, `assets/` | programming manuals with their licenses, and the Silero speech detector (MIT license) |
 | `memory/`, `backups/` | notes, conversations and backups; never versioned |
 
 See also [the local model](docs/model.md).

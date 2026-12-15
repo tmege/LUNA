@@ -53,7 +53,11 @@ check_mac() {
 
 # No `command | grep -q` in this script: with pipefail, it can fail although the text was found.
 library_present() { grep -q "$1" <<< "$(ldconfig -p 2>/dev/null || /sbin/ldconfig -p)"; }
-fonts_present() { [ -n "$(find /usr/share/fonts -iname 'LiberationSans-Regular.ttf' -o -iname 'DejaVuSans.ttf' 2>/dev/null)" ]; }
+fonts_present() {
+  local f
+  for f in /usr/share/fonts/{,*/,*/*/}{LiberationSans-Regular,DejaVuSans}.ttf; do [ -e "$f" ] && return; done
+  return 1
+}
 isolation_works() { bwrap --ro-bind / / --unshare-user-try --unshare-pid --unshare-net --proc /proc --dev /dev true 2>/dev/null; }
 
 check_linux() {
@@ -105,6 +109,29 @@ as_root() {
   if has sudo; then sudo "$@"; else fail "This needs administrator rights and sudo is missing. Ask an administrator to run: $*"; fi
 }
 
+official() {  # runs the installer of a project, once fully downloaded
+  local file; file="$(mktemp)"
+  curl -fsSL --retry 3 "$1" -o "$file"
+  sh "$file"
+  rm "$file"
+}
+
+start_ollama() {
+  if answers; then return; fi
+  local log; log="$(mktemp "${TMPDIR:-/tmp}/luna-ollama.XXXXXX")"
+  OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NO_CLOUD=1 ollama serve >"$log" 2>&1 &
+  SERVER=$!
+  for _ in $(seq 60); do answers && return; sleep 0.5; done
+  fail "Ollama does not start. Its log: $log"
+}
+
+# One word from the model: an interrupted installation can leave an Ollama that starts but cannot answer.
+ANSWER=""
+model_answers() {
+  ANSWER="$(curl -sS --max-time 600 "$API/api/generate" -d "{\"model\": \"$1\", \"prompt\": \"Hi\", \"stream\": false, \"think\": false, \"options\": {\"num_predict\": 1, \"num_ctx\": 2048}}" 2>&1 || true)"
+  case "$ANSWER" in *'"done":true'*) return 0 ;; *) return 1 ;; esac
+}
+
 install_missing() {
   local system=() m
   for m in ${MISSING[@]+"${MISSING[@]}"}; do
@@ -125,22 +152,16 @@ install_missing() {
       case "$PACKAGES" in
         apt-get) as_root apt-get update -qq; as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${system[@]}" ;;
         dnf) as_root dnf install -y -q "${system[@]}" ;;
-        pacman) as_root pacman -Sy --needed --noconfirm "${system[@]}" ;;
+        pacman) as_root pacman -S --needed --noconfirm "${system[@]}" || fail "Update Arch first (sudo pacman -Syu), then run this again." ;;
         zypper) as_root zypper --non-interactive install "${system[@]}" ;;
         *) fail "Install these with the tools of your system, then run this again: ${system[*]}" ;;
       esac
     fi
-    local dir; dir="$(mktemp -d)"
-    if ! has uv; then
-      curl -fsSL https://astral.sh/uv/install.sh -o "$dir/uv.sh"
-      UV_NO_MODIFY_PATH=1 sh "$dir/uv.sh"
-    fi
+    if ! has uv; then UV_NO_MODIFY_PATH=1 official https://astral.sh/uv/install.sh; fi
     if ! has ollama; then
       info "Ollama: running its official installer (it needs administrator rights)"
-      curl -fsSL https://ollama.com/install.sh -o "$dir/ollama.sh"
-      sh "$dir/ollama.sh"
+      official https://ollama.com/install.sh
     fi
-    rm -r "$dir"
   fi
   hash -r
   for m in git uv ollama; do has "$m" || fail "$m is still missing after its installation. Read the messages above, then run the same command again."; done
@@ -261,13 +282,7 @@ main() {
 
   step "Language model"
   model="$(.venv/bin/python -c 'import agent; agent.load_config(); print(agent.CONFIG["model"])')"
-  if ! answers; then
-    local log; log="$(mktemp "${TMPDIR:-/tmp}/luna-ollama.XXXXXX")"
-    OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NO_CLOUD=1 ollama serve >"$log" 2>&1 &
-    SERVER=$!
-    for _ in $(seq 60); do answers && break; sleep 0.5; done
-    answers || fail "Ollama does not start. Its log: $log"
-  fi
+  start_ollama
   export OLLAMA_HOST=127.0.0.1:11434
   if ollama show "$model" >/dev/null 2>&1; then
     good "$model: already downloaded"
@@ -278,6 +293,16 @@ main() {
 
   step "Checking the installation"
   .venv/bin/python -m unittest
+  info "Waiting for a first word from the model, up to a few minutes"
+  if ! model_answers "$model" && [ "$OS" = Linux ]; then
+    info "Ollama is damaged: installing it again"
+    cleanup; SERVER=""
+    official https://ollama.com/install.sh
+    sleep 3
+    start_ollama
+    model_answers "$model" || true
+  fi
+  case "$ANSWER" in *'"done":true'*) good "The model answers" ;; *) fail "The model does not answer: ${ANSWER:0:400}" ;; esac
 
   step "The Luna command"
   mkdir -p "$BIN"
