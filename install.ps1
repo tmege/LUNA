@@ -2,7 +2,8 @@
 # Luna runs in WSL, the Linux of Windows made by Microsoft: this is where her commands can be isolated.
 #
 #   In PowerShell:  irm https://raw.githubusercontent.com/tmege/luna/main/install.ps1 | iex
-#   From a file:    powershell -ExecutionPolicy Bypass -File install.ps1 [-Check] [-NoVoice] [-NoDocs]
+#   From a copy of the project (git clone), Luna is taken from that copy:
+#                   powershell -ExecutionPolicy Bypass -File install.ps1 [-Check] [-NoVoice] [-NoDocs]
 param([switch]$Check, [switch]$NoVoice, [switch]$NoDocs, [string]$Distro = "Ubuntu")
 
 function Install-Luna {
@@ -109,9 +110,22 @@ function Install-Luna {
     $options = @()
     if ($NoVoice) { $options += "--no-voice" }
     if ($NoDocs) { $options += "--no-docs" }
-    & wsl.exe -d $Distro --cd ~ --exec bash -lc "command -v curl >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq curl ca-certificates; }"
-    if ($LASTEXITCODE -ne 0) { Bad "curl could not be installed in $Distro."; return }
-    & wsl.exe -d $Distro --cd ~ --exec bash -lc "set -o pipefail; curl -fsSL $script | bash -s -- $($options -join ' ')"
+    & wsl.exe -d $Distro --cd ~ --exec bash -lc "command -v curl >/dev/null && command -v git >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq curl git ca-certificates; }"
+    if ($LASTEXITCODE -ne 0) { Bad "curl and git could not be installed in $Distro."; return }
+    if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot ".git"))) {
+        # Cloned again inside Linux: faster there, and Windows may have changed the line endings of its copy.
+        Info "Using the copy in $PSScriptRoot"
+        $source = @(Wsl-Lines -d $Distro --exec wslpath -a $PSScriptRoot) | Select-Object -Last 1
+        if (-not $source) { Bad "$Distro cannot read $PSScriptRoot. Put the copy in a folder of the C: drive."; return }
+        Wsl-Lines -d $Distro --cd ~ --exec test -d luna/.git | Out-Null
+        if ($LASTEXITCODE -eq 0) { & wsl.exe -d $Distro --cd ~ --exec git -C luna pull --ff-only $source HEAD }
+        else { & wsl.exe -d $Distro --cd ~ --exec git clone $source luna }
+        if ($LASTEXITCODE -ne 0) { Bad "The copy could not be transferred to ${Distro}: read the message above."; return }
+        & wsl.exe -d $Distro --cd ~ --exec bash luna/install.sh @options
+    }
+    else {
+        & wsl.exe -d $Distro --cd ~ --exec bash -lc "set -o pipefail; curl -fsSL $script | bash -s -- $($options -join ' ')"
+    }
     if ($LASTEXITCODE -ne 0) { Bad "The installation stopped: read the message above, then run the same command again. It will resume."; return }
 
     Step "The luna command"

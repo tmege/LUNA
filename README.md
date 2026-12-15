@@ -102,7 +102,7 @@ If something is interrupted or fails, paste the same line: the installation resu
 
 **The light model is for conversation, writing and simple tasks, not for accounting**: in our tests it got 14 of 20 accounting questions right, while the large one got 10 of 10. It sometimes answers in the wrong language. Its memory use was measured (8 to 9 GB), but it has not been tried on an actual 16 GB Mac. Without a graphics card, on Linux and Windows, answers are slow.
 
-From a copy of the project:
+From a copy of the project (on Windows: `powershell -ExecutionPolicy Bypass -File install.ps1`, with `-Check`, `-NoVoice` or `-NoDocs`):
 
 ```sh
 ./install.sh --check      # only lists what is there and what is missing, changes nothing
