@@ -14,6 +14,8 @@ from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
+sys.path[:0] = [str(Path(__file__).resolve().parent.parent / "src"), str(Path(__file__).resolve().parent)]
+
 import agent
 import data
 import exam
@@ -188,6 +190,10 @@ class Tests(unittest.TestCase):
             self.assertIsNone(verify.find(p / "src/a.py"))
             (p / "test_a.py").write_text("import unittest\n")
             self.assertEqual(verify.find(p / "src/a.py"), (p, "python3 -m unittest"))
+            (p / "tests").mkdir(), (p / "test_a.py").rename(p / "tests/test_a.py")
+            self.assertEqual(verify.find(p / "src/a.py"), (p, "python3 -m unittest discover -s tests"))
+            (p / "tests/__init__.py").write_text("")
+            self.assertEqual(verify.find(p / "src/a.py"), (p, "python3 -m unittest discover -s tests -t ."))
             (p / "package.json").write_text('{"scripts": {"test": "vitest"}}')
             self.assertEqual(verify.find(p / "src/a.py"), (p, "CI=1 npm test"))
             verify.remember(p, "exit 1")

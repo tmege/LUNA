@@ -1,4 +1,4 @@
-"""Programming exam for Luna: .venv/bin/python exam_code.py [-n TIMES] [question…]
+"""Programming exam for Luna: .venv/bin/python tests/exam_code.py [-n TIMES] [question…]
 
 Precise or recent facts, checked in the official documentation: what a model gets wrong when it answers from memory.
 """
@@ -10,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parent.parent
 # question, what the answer must contain
 QUESTIONS = {
     "python-argparse": ("In Python 3.15, what is the default value of suggest_on_error in argparse.ArgumentParser? Start with the value.",

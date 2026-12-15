@@ -2,4 +2,4 @@
 # Starts Luna from any folder, with its own Python environment.
 BASE="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 [ -x "$BASE/.venv/bin/python" ] || { echo "luna is not installed. Run: $BASE/install.sh" >&2; exit 1; }
-exec "$BASE/.venv/bin/python" "$BASE/main.py" "$@"
+exec "$BASE/.venv/bin/python" "$BASE/src/main.py" "$@"

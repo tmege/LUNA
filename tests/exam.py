@@ -1,4 +1,4 @@
-"""Accounting and finance exam for Luna, on invented data: .venv/bin/python exam.py [-n TIMES] [question…]
+"""Accounting and finance exam for Luna, on invented data: .venv/bin/python tests/exam.py [-n TIMES] [question…]
 
 Every expected answer is computed here, separately from Luna's own tools. Answers are searched in the final text.
 """
@@ -18,7 +18,7 @@ from pathlib import Path
 import xlsxwriter
 
 D, R = Decimal, random.Random(2027)
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parent.parent
 FIELDS = ("JournalCode JournalLib EcritureNum EcritureDate CompteNum CompteLib CompAuxNum CompAuxLib PieceRef PieceDate "
           "EcritureLib Debit Credit EcritureLet DateLet ValidDate Montantdevise Idevise").split()
 

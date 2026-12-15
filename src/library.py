@@ -21,8 +21,8 @@ import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 
-FOLDER = Path(__file__).resolve().parent / "library"
-MANUALS = Path(__file__).resolve().parent / "manuals"  # in the repository
+FOLDER = Path(__file__).resolve().parent.parent / "library"
+MANUALS = Path(__file__).resolve().parent.parent / "manuals"  # in the repository
 LIST = "https://devdocs.io/docs.json"
 SET = "https://documents.devdocs.io/{}/{}.json"
 RAW = "https://raw.githubusercontent.com/"

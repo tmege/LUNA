@@ -52,7 +52,7 @@ The model never acts directly: `tools.py` applies the safety rules.
 
 - The model runs on your computer. Luna only contacts `127.0.0.1`, unless web search is on.
 - When Luna starts Ollama, it turns off its cloud features (`OLLAMA_NO_CLOUD=1`). If you start Ollama another way, this setting does not apply.
-- The internet is only used to install, update and download models, and for web search when you turn it on (see the README).
+- The internet is only used to install, update and download models, and for web search when you turn it on (see the [reference](reference.md#web-search)).
 - Conversations are saved on your computer, in `memory/sessions/`, so that you can resume them. They also contain the content of the files that were read. They are neither encrypted nor sent anywhere, and you can delete these files whenever you like.
 
 ## Settings
@@ -101,7 +101,7 @@ In a conversation, Luna loads the model as soon as it opens, while you type. A c
 
 ## Limits
 
-- **Calculations:** it can state a wrong total as exact (see the README). Check every amount.
+- **Calculations:** it can state a wrong total as exact (see the [reference](reference.md#accounting-and-calculations)). Check every amount.
 - It can be wrong or make things up with confidence: check what matters.
 - Without web search, it does not know recent news. With it, it can still misread a page or trust a bad source.
 - When the conversation goes over about 70% of the context, Luna shortens then removes the oldest exchanges. `/compact` summarizes them instead. To change the subject, use `/clear`.

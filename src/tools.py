@@ -32,7 +32,7 @@ MAC = sys.platform == "darwin"
 WSL = bool(os.environ.get("WSL_DISTRO_NAME"))  # Linux inside Windows
 SYSTEM = "macOS" if MAC else "Linux, inside Windows (WSL): the Windows disk is /mnt/c" if WSL else "Linux"
 SHELL = "zsh" if MAC else "bash"
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parent.parent  # the folder of the project
 HOME = Path.home().resolve()
 NOTES = BASE / "memory" / "notes.md"
 BACKUPS = BASE / "backups"

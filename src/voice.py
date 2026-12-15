@@ -14,7 +14,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-VOICES = Path(__file__).resolve().parent / "voices"
+VOICES = Path(__file__).resolve().parent.parent / "voices"
 EARS = "nemo-parakeet-tdt-0.6b-v3"  # runs on the processor: the GPU is busy with the language model
 RATE = 16000
 FRAME = 512  # 32 ms, imposed by the speech detector
@@ -220,7 +220,7 @@ class Detector:
         options = ort.SessionOptions()
         options.inter_op_num_threads = options.intra_op_num_threads = 1
         self.np = np
-        self.model = ort.InferenceSession(str(Path(__file__).resolve().parent / "assets" / "silero_vad.onnx"), options, providers=["CPUExecutionProvider"])
+        self.model = ort.InferenceSession(str(Path(__file__).resolve().parent.parent / "assets" / "silero_vad.onnx"), options, providers=["CPUExecutionProvider"])
         self.state, self.context = np.zeros((2, 1, 128), np.float32), np.zeros((1, 64), np.float32)
 
     def process(self, samples):

@@ -272,16 +272,16 @@ main() {
   if [ "$VOICE" = 1 ]; then
     uv pip install --python .venv/bin/python -r requirements-voice.txt
     step "Voice models"
-    .venv/bin/python main.py --setup-voice
+    .venv/bin/python src/main.py --setup-voice
   fi
 
   if [ "$DOCS" = 1 ]; then  # useful, but not needed to run: a failure must not stop the installation
     step "Programming documentation"
-    .venv/bin/python main.py --setup-docs || info "Incomplete. To try again later: luna --setup-docs"
+    .venv/bin/python src/main.py --setup-docs || info "Incomplete. To try again later: luna --setup-docs"
   fi
 
   step "Language model"
-  model="$(.venv/bin/python -c 'import agent; agent.load_config(); print(agent.CONFIG["model"])')"
+  model="$(.venv/bin/python -c 'import sys; sys.path.insert(0, "src"); import agent; agent.load_config(); print(agent.CONFIG["model"])')"
   start_ollama
   export OLLAMA_HOST=127.0.0.1:11434
   if ollama show "$model" >/dev/null 2>&1; then
@@ -292,7 +292,7 @@ main() {
   fi
 
   step "Checking the installation"
-  .venv/bin/python -m unittest
+  .venv/bin/python -m unittest discover tests
   info "Waiting for a first word from the model, up to a few minutes"
   if ! model_answers "$model" && [ "$OS" = Linux ]; then
     info "Ollama is damaged: installing it again"

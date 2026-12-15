@@ -44,7 +44,8 @@ def python_tests(d):
         return f"{python} -m pytest -q"
     if any(f.parent == d for f in files):
         return f"{python} -m unittest"
-    return f"{python} -m unittest discover -s {files[0].relative_to(d).parts[0]} -t ."
+    folder = files[0].relative_to(d).parts[0]
+    return f"{python} -m unittest discover -s {folder}" + (" -t ." if (d / folder / "__init__.py").exists() else "")
 
 
 def detect(d):

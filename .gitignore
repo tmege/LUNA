@@ -5,6 +5,7 @@ __pycache__/
 .DS_Store
 .env*
 luna-test-*/
-voices
+/voices
 config.local.json
-library
+/library
+.ruff_cache/
