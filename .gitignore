@@ -7,3 +7,4 @@ __pycache__/
 luna-test-*/
 voices
 config.local.json
+library

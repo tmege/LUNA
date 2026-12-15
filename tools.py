@@ -21,6 +21,7 @@ from pathlib import Path
 import data
 import export
 import finance
+import library
 import web as internet
 
 BASE = Path(__file__).resolve().parent
@@ -547,7 +548,7 @@ def show_diff(lines):
 
 # ---------- Web ----------
 
-OWN = ("Web", "Remember")  # tools that read nothing from the Mac
+OWN = ("Web", "Docs", "Remember")  # tools that read nothing from the Mac
 
 
 def private(messages):
@@ -575,6 +576,13 @@ def Web(search="", url="", offset=0):
     try:
         return internet.page(url, offset) if url else internet.search(search)
     except internet.WebError as e:
+        raise Refusal(str(e))
+
+
+def Docs(query="", language="", page="", offset=0):
+    try:
+        return library.read(page, offset) if page else library.search(query, language)
+    except library.LibraryError as e:
         raise Refusal(str(e))
 
 
@@ -783,6 +791,12 @@ TOOLS = [
          path="File path", old_text="Exact passage to replace, without line numbers", new_text="New passage"),
     tool(Bash, "Runs a zsh command in the working folder. No network, no secrets, no writing elsewhere.", ["command"],
          command="Full command"),
+    tool(Docs, "Official programming documentation, offline: " + ", ".join(library.SETS) + ". Search with query, then read a whole "
+         "section with page if the extract is not enough. Use it BEFORE answering whenever a version, an option, a signature, a "
+         "default value or a recent feature matters: your memory is often wrong on these.", [],
+         query="Exact name (itertools.batched) or a few English keywords", language="The language of the question, among the names above: bash for Bash, even if the terminal uses zsh",
+         page="Name in brackets of a result: python/library/itertools#itertools.batched",
+         offset={"type": "integer", "description": "To read further"}),
     tool(Web, "Searches the web (DuckDuckGo), or reads a page. For recent facts, news, recipes, prices, documentation. "
          "Search first, then open the best pages, preferring official and well-known sources. Give their addresses.", [],
          search="Words to search, in the language of the expected pages", url="Address of a page to read",
@@ -795,20 +809,48 @@ SCHEMAS = [s for _, s in TOOLS]
 
 
 def schemas():
-    """The model only sees the web tool while the web is on."""
-    return SCHEMAS if web else [s for s in SCHEMAS if s["function"]["name"] != "Web"]
+    """The model only sees the web tool while the web is on, and the documentation once it is installed."""
+    hidden = {n for n, shown in (("Web", web), ("Docs", any(library.FOLDER.glob("*.db")))) if not shown}
+    return [s for s in SCHEMAS if s["function"]["name"] not in hidden]
+
+
+# Calls per request, before the model is told to conclude. Without this, it can repeat almost the same search 25 times.
+ENOUGH = {"Docs": 4, "Web": 7, "Search": 8, "LS": 10, "Data": 10, "Accounting": 10, "Read": 15}
+
+
+def insisting(name, args):
+    """(number of calls of this tool for the current request, whether this exact one was already made)."""
+    count, same, changed = 0, False, False
+    for m in reversed(history()):
+        if m.get("role") == "user":
+            break
+        count += m.get("tool_name") == name
+        changed |= m.get("tool_name") in ("Write", "Edit", "Bash")  # what was read may have changed
+        if m.get("role") == "assistant" and count and not changed:
+            same |= any(c["function"]["name"] == name and (c["function"].get("arguments") or {}) == args for c in m.get("tool_calls") or [])
+    return count, same
 
 
 def call(name, args):
     """Runs a tool. Returns (result, succeeded). Rejected goes up to the caller."""
+    count, same = insisting(name, args)
     try:
         if name not in FUNCTIONS:
             raise Refusal(f"Unknown tool: {name}")
+        if same and name in ENOUGH:
+            raise Refusal("You already made this exact call: the result is above. Use it, try something really different, or answer.")
+        if count >= ENOUGH.get(name, 99) + 2:
+            raise Refusal(f"{name} was used {count} times for this request: stop. Answer now with what you have, and say what you did not find.")
         result, ok = FUNCTIONS[name](**args), True
     except Rejected:
         raise
     except Exception as e:  # a damaged file or a wrong argument must not end the conversation
         result, ok = f"ERROR: {e or type(e).__name__}", False
+    if ok and count + 1 >= ENOUGH.get(name, 99):
+        images = getattr(result, "images", ())
+        result = Media(result[:MAX_OUTPUT - 300] + f"\n\nNOTE: {name} was used {count + 1} times for this request. Answer now with what you have, and say "
+                       "what you did not find.")
+        result.images = images
     if len(result) > MAX_OUTPUT:
         images = getattr(result, "images", ())
         result = Media(result[:MAX_OUTPUT] + "\n… (truncated: ask for a more specific part)")

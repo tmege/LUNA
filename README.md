@@ -42,6 +42,10 @@ Everything below runs on your Mac. Once installed, Luna works without any connec
 - Creates CSV, Excel (several sheets) and PDF documents, without the model copying the figures
 - Detects figures without a source in an answer, has them redone, or shows them in red
 
+**Programming documentation**, offline
+- Official manuals of 32 languages and tools, searched in a few milliseconds without any connection: Python, JavaScript, TypeScript, HTML, CSS, Web APIs, HTTP, Node.js, React, C, C++, Rust (with The Rust Book), Go (with its specification), Java, Kotlin, Swift, PHP, Ruby, Perl, Lua, R, SQL (PostgreSQL, SQLite, DuckDB), Bash, Zsh, COBOL, SAP ABAP, Git, Docker, GNU Make, Sass
+- Checked before answering a question on a syntax, an option or a version
+
 **Code and commands**
 - Reads, searches, writes and edits files, with a preview before each change; `/undo` and automatic backups
 - Runs commands in the macOS sandbox, without network or access to secrets
@@ -51,7 +55,7 @@ Everything below runs on your Mac. Once installed, Luna works without any connec
 - Four modes: `manual`, `accept edits`, `plan`, `auto`
 - Limited to the working folder; files that look like secrets are blocked
 
-**Not available**: code documentation library (offline), image creation, electronic invoicing, tax returns, connected devices.
+**Not available**: image creation, electronic invoicing, tax returns, connected devices.
 
 ## Installation
 
@@ -76,7 +80,7 @@ If something is interrupted or fails, paste the same line: the installation resu
 
 **The light model is for conversation, writing and simple tasks, not for accounting**: in our tests it got 14 of 20 accounting questions right, while the large one got 10 of 10. It sometimes answers in the wrong language. Its memory use was measured (8 to 9 GB), but it has not been tried on an actual 16 GB Mac.
 
-What the script installs: Homebrew, [Ollama](https://ollama.com) and [uv](https://docs.astral.sh/uv/) if they are missing, Luna in `~/luna`, the language and voice models, and the `luna` command. It adds one line to `~/.zshrc` if needed. From a copy of the project, `./install.sh` does the same in place, and `./install.sh --no-voice` leaves the voice out.
+What the script installs: Homebrew, [Ollama](https://ollama.com) and [uv](https://docs.astral.sh/uv/) if they are missing, Luna in `~/luna`, the language and voice models, and the `luna` command. It adds one line to `~/.zshrc` if needed. From a copy of the project, `./install.sh` does the same in place, and `./install.sh --no-voice` leaves the voice out, and `--no-docs` the programming documentation.
 
 **To uninstall**: run `ollama rm` followed by the name of the model, then delete the `~/luna` folder (it also holds your notes and conversations) and `~/.local/bin/luna`.
 
@@ -138,6 +142,21 @@ The spoken language is detected among English, French, Spanish, German, Italian 
 **Limits.** A sentence that starts with "Luna" wakes her, even if you are talking about someone else. With the speakers of the Mac, interrupting her while she talks is less reliable than with headphones. `wake_word` in `config.local.json` changes the word.
 
 Built with [onnx-asr](https://github.com/istupakov/onnx-asr) and Parakeet v3 (listening), Silero (speech detection) and [Piper](https://github.com/OHF-Voice/piper1-gpl) (speaking).
+
+## Programming documentation
+
+Installed with the rest: about 150 MB to download, 350 MB on the disk. Luna looks things up by herself; you can also ask "check the docs". To install, update or choose:
+
+```sh
+luna --setup-docs              # everything, or update what has changed
+luna --setup-docs python rust   # only these; a wrong name shows the list
+```
+
+We measured it on 20 precise questions (versions, options, recent features), with the 27b model: **4 right answers without the documentation, 19 with it**, then 10 of 10 on questions written afterwards. Each question was asked once. An answer takes longer, usually 20 to 60 seconds: she has to read.
+
+- It improves facts, not reasoning: code still has to be read and tested. She can also misread a page.
+- The documentation comes from [DevDocs](https://devdocs.io), which republishes official manuals, and from the public repositories of [Go](https://go.dev), [Swift](https://github.com/swiftlang/swift-book) and SAP ([ABAP cheat sheets](https://github.com/SAP-samples/abap-cheat-sheets), [Clean ABAP](https://github.com/SAP/styleguides)). Each one keeps its own license; nothing is redistributed here, your Mac downloads it directly.
+- Commercial books and the rest of the SAP documentation are not included: they are not free.
 
 ## Web search
 
@@ -216,7 +235,7 @@ In `manual` mode, a preview is shown before each file is created, and `/undo` ca
 
 | | |
 |---|---|
-| `main.py`, `agent.py`, `tools.py`, `data.py`, `finance.py`, `export.py`, `web.py`, `verify.py`, `voice.py` | interface, dialogue with the model, tools and protections, calculations, accounting, file creation, web search, automatic tests, voice |
+| `main.py`, `agent.py`, `tools.py`, `data.py`, `finance.py`, `export.py`, `library.py`, `web.py`, `verify.py`, `voice.py` | interface, dialogue with the model, tools and protections, calculations, accounting, file creation, programming documentation, web search, automatic tests, voice |
 | `prompt.md` | the assistant's instructions |
 | `config.json` | default settings |
 | `config.local.json` | your settings: they take priority and updates keep them |
@@ -236,3 +255,5 @@ The accounting exam asks the model 29 questions on an invented company, and comp
 ```sh
 .venv/bin/python exam.py
 ```
+
+`exam_code.py` does the same with 20 programming questions.

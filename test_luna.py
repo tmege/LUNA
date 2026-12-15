@@ -1,5 +1,8 @@
 """Tests without the model: .venv/bin/python -m unittest"""
+import contextlib
 import datetime
+import io
+import json
 import os
 import shutil
 import socket
@@ -16,6 +19,7 @@ import data
 import exam
 import export
 import finance
+import library
 import main
 import tools
 import verify
@@ -759,6 +763,99 @@ class Tests(unittest.TestCase):
         with mock.patch.object(web, "get", return_value=("", "text/html", b"<p>anomaly detected</p>")):
             with self.assertRaisesRegex(web.WebError, "refused"):
                 web.search("x")
+
+
+    # ---------- Programming documentation ----------
+
+    def docs(self):
+        """A small library: the download is replaced by these pages."""
+        page = """<h1>itertools</h1><p>Iterator tools.</p><dl><dt id="itertools.batched"><code>itertools.batched(iterable, n, *, strict=False)</code></dt>
+            <dd><p>Batch data into tuples.</p><pre>def batched(iterable, n):
+    if n &lt; 1:
+        raise ValueError</pre><p>Changed in version 3.13: Added the strict option.</p></dd></dl>
+            <h2 id="recipes">Recipes</h2><p>""" + "Long text about recipes. " * 400 + """</p><script>bad()</script>
+            <div class="_attribution"><p>License text <a class="_attribution-link" href="https://docs.python.org/3/library/itertools.html">x</a></p></div>"""
+        files = {
+            library.LIST: [{"slug": "python~3.9", "release": "3.9.1", "mtime": 5}, {"slug": "python~3.15", "release": "3.15.3", "mtime": 4,
+                           "attribution": "&copy; Python<br>PSF License"}],
+            library.SET.format("python~3.15", "index"): {"entries": [{"name": "itertools.batched()", "path": "library/itertools#itertools.batched"}]},
+            library.SET.format("python~3.15", "db"): {"library/itertools": page}}
+        for obj, name, value in ((library, "FOLDER", self.d / "library"), (library, "download", lambda url: json.dumps(files[url]).encode())):
+            m = mock.patch.object(obj, name, value)
+            m.start()
+            self.addCleanup(m.stop)
+
+    def test_library(self):
+        self.docs()
+        self.assertNotIn("Docs", [s["function"]["name"] for s in tools.schemas()])
+        self.assertIn("--setup-docs", tools.call("Docs", {"query": "batched"})[0])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(library.setup(["python"]), 0)
+            self.assertEqual(library.setup(["python"]), 0)
+        self.assertIn("Python 3.15.3", out.getvalue())  # the latest version, not the last updated
+        self.assertIn("up to date", out.getvalue())
+        self.assertIn("PSF License", library.installed()["python"]["license"])
+        self.assertIn("Docs", [s["function"]["name"] for s in tools.schemas()])
+        text, ok = tools.call("Docs", {"query": "itertools.batched", "language": "py"})
+        self.assertTrue(ok)
+        self.assertTrue(text.startswith("[python/library/itertools#itertools.batched] itertools"), text)
+        self.assertIn("def batched(iterable, n):\n    if n < 1:\n        raise ValueError", text)  # code keeps its indentation
+        self.assertIn("Added the strict option", text)
+        self.assertNotIn("bad()", text)
+        self.assertNotIn("License text", text)
+        section, _ = tools.call("Docs", {"page": "[python/library/itertools#itertools.batched]"})
+        self.assertIn("Source: https://docs.python.org/3/library/itertools.html", section)
+        self.assertIn("offset=6000", tools.call("Docs", {"page": "python/library/itertools"})[0])
+        for query in ('"', "a AND (", "*", "NEAR(x", "x' OR 1=1 --", "é", "the"):  # never a syntax error
+            self.assertNotIn("ERROR: fts5", tools.call("Docs", {"query": query})[0])
+        for bad in ({"query": "x", "language": "klingon"}, {"page": "python/none"}, {"page": "../../etc/passwd"}, {"query": " "}):
+            self.assertFalse(tools.call("Docs", bad)[1], bad)
+        # Reading the documentation does not close the web.
+        self.assertFalse(tools.private([{"role": "tool", "tool_name": "Docs", "content": text}]))
+        with self.assertRaises(library.LibraryError):
+            library.setup(["nothing"])
+
+    def test_no_insisting(self):
+        """The same call is not made twice, and a tool used too often tells the model to conclude."""
+        def turn(*steps):
+            out = [{"role": "user", "content": "question"}]
+            for name, args in steps:
+                out += [{"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]},
+                        {"role": "tool", "tool_name": name, "content": "x"}]
+            return out
+        (self.d / "a.txt").write_text("hello")
+        path = {"path": str(self.d / "a.txt")}
+        now = [{"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "Read", "arguments": path}}]}]  # the call being made
+        tools.history = lambda: turn() + now
+        self.assertTrue(tools.call("Read", path)[1])
+        tools.history = lambda: turn(("Read", path)) + now
+        self.assertIn("already made", tools.call("Read", path)[0])
+        tools.history = lambda: turn(("Read", path), ("Bash", {"command": "make"})) + now  # the file may have changed
+        self.assertTrue(tools.call("Read", path)[1])
+        tools.history = lambda: turn(("Read", path)) + turn() + now  # another request
+        self.assertTrue(tools.call("Read", path)[1])
+        with mock.patch.dict(tools.FUNCTIONS, {"Docs": lambda **k: "found"}):
+            for done, expected in ((2, "found"), (3, "Answer now"), (6, "stop")):
+                tools.history = lambda: turn(*(("Docs", {"query": str(i)}) for i in range(done)))
+                self.assertIn(expected, tools.call("Docs", {"query": "new"})[0])
+                self.assertEqual("Answer now" in tools.call("Docs", {"query": "new"})[0], done > 2)
+
+    def test_library_failure(self):
+        """A failed download leaves the previous documentation in place."""
+        self.docs()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            library.setup(["python"])
+            before = (library.FOLDER / "python.db").read_bytes()
+            with mock.patch.object(library, "installed", return_value={}), mock.patch.object(library, "build", side_effect=library.LibraryError("cut")):
+                self.assertEqual(library.setup(["python"]), 1)
+        self.assertEqual([p.name for p in library.FOLDER.iterdir()], ["python.db"])
+        self.assertEqual((library.FOLDER / "python.db").read_bytes(), before)
+
+    def test_library_markdown(self):
+        text = "# Loops\n<a name='x'></a>\nIntro to the loops of the language, long enough.\n\n## LOOP AT\n```abap\n# not a heading\nLOOP AT itab INTO wa.\n  x = 1.\nENDLOOP.\n```\n"
+        sections = library.markdown_sections(text)
+        self.assertEqual([(s[0], s[1]) for s in sections], [("loops", "Loops"), ("loop-at", "Loops: LOOP AT")])
+        self.assertIn("# not a heading\nLOOP AT itab INTO wa.\n  x = 1.", sections[1][3])
 
 
 if __name__ == "__main__":

@@ -35,6 +35,7 @@ from rich.text import Text
 
 import agent as core
 import data
+import library
 import tools
 import verify
 import voice
@@ -281,7 +282,7 @@ def running(stop):
 def describe(name, args):
     if not isinstance(args, dict):
         return name
-    main = args.get("operation") or args.get("search") or args.get("url") or args.get("sql") or args.get("command") or args.get("text") or args.get("path") or args.get("note") or ", ".join(map(str, args.get("paths") or []))
+    main = args.get("operation") or args.get("search") or args.get("url") or args.get("page") or " · ".join(filter(None, (args.get("query"), args.get("language")))) or args.get("sql") or args.get("command") or args.get("text") or args.get("path") or args.get("note") or ", ".join(map(str, args.get("paths") or []))
     main = " ".join(clean(str(main)).split())
     return f"{name}({main[:100]}{'…' if len(main) > 100 else ''})"
 
@@ -304,6 +305,9 @@ def summary(name, result, ok):
         return f"Read {len(lines) - 1} lines"
     if name == "LS":
         return f"Listed {len(lines) - 1} entries"
+    if name == "Docs":
+        found = [l.split("] ", 1)[1] for l in lines if re.match(r"\[[\w-]+/.*\] ", l)]
+        return " · ".join(x[:50] for x in found[:3]) or lines[0][:100]
     if name == "Web":
         return f"Found {sum(bool(re.match(r'\d+\. ', l)) for l in lines)} results" if len(lines) > 1 and lines[1].startswith("Results") \
             else lines[1].removeprefix("Page: ")[:90] if len(lines) > 1 else lines[0]
@@ -636,6 +640,11 @@ class App:
 
     # ----- Commands -----
 
+    def read_ahead(self):
+        """The model reads the conversation while the user types."""
+        self.agent.loading = True
+        threading.Thread(target=self.agent.preload, daemon=True).start()
+
     def command(self, line):
         name = line.split()[0]
         ag = self.agent
@@ -654,7 +663,7 @@ class App:
             console.print(Padding(t, (0, 2)))
         elif name == "/clear":
             self.agent = core.Agent()
-            self.agent.ready.set()
+            self.read_ahead()
             tools.seen.clear()
             tools.changes.clear()
             tools.readable.clear()
@@ -723,6 +732,7 @@ class App:
             if (rest == "on") != tools.web:
                 tools.web = rest == "on"
                 ag.messages += [core.message("user", core.WEB_ON if tools.web else core.WEB_OFF), core.message("assistant", "Understood.")]
+                self.read_ahead()  # the list of tools has changed
             if tools.web and tools.private(ag.messages):
                 say("  ⎿  Web search on, but closed in this conversation: it contains files or command outputs. /clear opens a new one.", "red")
             else:
@@ -938,6 +948,7 @@ def headless(request):
     """One answer on standard output, without asking anything: what needs a permission is refused."""
     ag, redone = core.Agent(), False
     tools.history = lambda: ag.messages
+    ag.preload()  # the instructions, read alone, are kept by Ollama for the next calls: 1 s instead of 45
     ag.messages.append(core.message("user", *attach(request)))
     for _ in range(core.MAX_STEPS):
         ag.trim()
@@ -997,6 +1008,7 @@ def main():
                    help="another folder Luna can work in (can be repeated)")
     p.add_argument("--voice", action="store_true", help="start in hands-free voice mode")
     p.add_argument("--setup-voice", action="store_true", help="download the voice models (once)")
+    p.add_argument("--setup-docs", nargs="*", metavar="LANGUAGE", help="download or update the offline programming documentation")
     p.add_argument("--web", action="store_true", help="turn web search on")
     p.add_argument("--mode", choices=["manual", "accept-edits", "plan", "auto"], default="manual",
                    help="what Luna may do without asking (default: manual)")
@@ -1007,6 +1019,11 @@ def main():
         if not path.is_dir() or tools.is_secret(path):
             sys.exit(f"luna: cannot use this folder: {folder}")
         tools.roots.append(path)
+    if args.setup_docs is not None:
+        try:
+            return library.setup(args.setup_docs)
+        except library.LibraryError as e:
+            sys.exit(f"luna: {e}")
     if args.setup_voice:
         core.load_config()
         try:
@@ -1050,8 +1067,7 @@ def main():
         app.resume(found[0][0]) if found else say("No past conversation in this folder.")
     elif args.pick:
         app.command("/resume")
-    app.agent.loading = True
-    threading.Thread(target=app.agent.preload, daemon=True).start()
+    app.read_ahead()
     if args.voice:
         app.command("/voice")
     app.loop(request)

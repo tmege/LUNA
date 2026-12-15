@@ -14,6 +14,7 @@ fi
 BIN="$HOME/.local/bin"
 API="http://127.0.0.1:11434"
 VOICE=1
+DOCS=1
 SERVER=""
 
 step() { printf '\n\033[1;35m⏺ %s\033[0m\n' "$1"; }
@@ -29,8 +30,9 @@ trap 'printf "\n\033[31m✗ Stopped at line %s. Fix the error above, then run th
 for arg in "$@"; do
   case "$arg" in
     --no-voice) VOICE=0 ;;
-    -h|--help) echo "Usage: ./install.sh [--no-voice]"; exit 0 ;;
-    *) fail "Unknown option: $arg (usage: ./install.sh [--no-voice])" ;;
+    --no-docs) DOCS=0 ;;
+    -h|--help) echo "Usage: ./install.sh [--no-voice] [--no-docs]"; exit 0 ;;
+    *) fail "Unknown option: $arg (usage: ./install.sh [--no-voice] [--no-docs])" ;;
   esac
 done
 
@@ -87,6 +89,11 @@ if [ "$VOICE" = 1 ]; then
   uv pip install --python .venv/bin/python -r requirements-voice.txt
   step "Voice models"
   .venv/bin/python main.py --setup-voice
+fi
+
+if [ "$DOCS" = 1 ]; then  # useful, but not needed to run: a failure must not stop the installation
+  step "Programming documentation"
+  .venv/bin/python main.py --setup-docs || info "Incomplete. To try again later: luna --setup-docs"
 fi
 
 step "Language model"
