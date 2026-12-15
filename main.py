@@ -62,6 +62,7 @@ COMMANDS = {
     "/resume": "Resume a past conversation from this folder",
     "/think": "Turn thinking on or off (slower, better on hard problems)",
     "/undo": "Undo Luna's last file edit",
+    "/web": "Web search: on or off (off at start, unless set in config.local.json)",
     "/verify": "Automatic tests after code edits: on, off, or a command to use here",
     "/voice": "Talk with Luna hands-free: say her name, then your request",
     "/exit": "Quit",
@@ -280,7 +281,7 @@ def running(stop):
 def describe(name, args):
     if not isinstance(args, dict):
         return name
-    main = args.get("operation") or args.get("sql") or args.get("command") or args.get("text") or args.get("path") or args.get("note") or ", ".join(map(str, args.get("paths") or []))
+    main = args.get("operation") or args.get("search") or args.get("url") or args.get("sql") or args.get("command") or args.get("text") or args.get("path") or args.get("note") or ", ".join(map(str, args.get("paths") or []))
     main = " ".join(clean(str(main)).split())
     return f"{name}({main[:100]}{'…' if len(main) > 100 else ''})"
 
@@ -303,6 +304,9 @@ def summary(name, result, ok):
         return f"Read {len(lines) - 1} lines"
     if name == "LS":
         return f"Listed {len(lines) - 1} entries"
+    if name == "Web":
+        return f"Found {sum(bool(re.match(r'\d+\. ', l)) for l in lines)} results" if len(lines) > 1 and lines[1].startswith("Results") \
+            else lines[1].removeprefix("Page: ")[:90] if len(lines) > 1 else lines[0]
     if name == "Search":
         return result if result == "No results." else f"Found {len(lines)} results"
     if name == "Bash":
@@ -712,6 +716,18 @@ class App:
             found = verify.find(Path.cwd() / "x")
             say(f"  ⎿  Automatic tests: {'on' if self.verify else 'off'} · "
                 + (f"{found[1]} (in {short(found[0])})" if found else "no tests found here, set them with /verify <command>"))
+        elif name == "/web":
+            rest = line[len(name):].strip().lower()
+            if rest not in ("on", "off"):
+                return say(f"  ⎿  Web search is {'on' if tools.web else 'off'}. Type /web on or /web off.")
+            if (rest == "on") != tools.web:
+                tools.web = rest == "on"
+                ag.messages += [core.message("user", core.WEB_ON if tools.web else core.WEB_OFF), core.message("assistant", "Understood.")]
+            if tools.web and tools.private(ag.messages):
+                say("  ⎿  Web search on, but closed in this conversation: it contains files or command outputs. /clear opens a new one.", "red")
+            else:
+                say("  ⎿  Web search on: your searches are sent to DuckDuckGo. Conversations that contain files stay closed to the web."
+                    if tools.web else "  ⎿  Web search off")
         elif name == "/think":
             core.CONFIG["think"] = not core.CONFIG["think"]
             say(f"  ⎿  Thinking {'on' if core.CONFIG['think'] else 'off'}")
@@ -921,6 +937,7 @@ class Complete(Completer):
 def headless(request):
     """One answer on standard output, without asking anything: what needs a permission is refused."""
     ag, redone = core.Agent(), False
+    tools.history = lambda: ag.messages
     ag.messages.append(core.message("user", *attach(request)))
     for _ in range(core.MAX_STEPS):
         ag.trim()
@@ -980,6 +997,7 @@ def main():
                    help="another folder Luna can work in (can be repeated)")
     p.add_argument("--voice", action="store_true", help="start in hands-free voice mode")
     p.add_argument("--setup-voice", action="store_true", help="download the voice models (once)")
+    p.add_argument("--web", action="store_true", help="turn web search on")
     p.add_argument("--mode", choices=["manual", "accept-edits", "plan", "auto"], default="manual",
                    help="what Luna may do without asking (default: manual)")
     args = p.parse_args()
@@ -1006,6 +1024,7 @@ def main():
         sys.exit("luna: no question given.")
     try:
         core.load_config()
+        tools.web = tools.web or args.web
         if interactive:
             with console.status("Starting Ollama…"):
                 core.start_server()
@@ -1021,6 +1040,7 @@ def main():
         sys.exit(0)
     tools.ask = ask
     tools.running = running
+    tools.history = lambda: app.agent.messages
     tools.show_command = lambda c: say("  " + c) if len(c) > 100 or "\n" in c else None
     tools.show_diff = lambda lines: console.print(diff_view(lines))
     app = App()

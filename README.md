@@ -15,6 +15,10 @@ Everything below runs on your Mac. Once installed, Luna works without any connec
 - Resumes past conversations, compacts long ones, keeps notes when you ask, reads the instructions of a folder (`LUNA.md`)
 - Single answer for scripts (`luna -p`), standard input, choice of model, optional thinking
 
+**Web search** (off until you turn it on)
+- Searches the web and reads pages: news, recipes, weather, prices, versions, documentation; gives its sources
+- Closed in any conversation that contains your files, so that nothing of them can leave the Mac
+
 **Voice**
 - Wakes up at "Luna", understands 25 European languages, answers out loud in yours (English and French voices included)
 - Can be interrupted; nothing said around her is kept
@@ -47,7 +51,7 @@ Everything below runs on your Mac. Once installed, Luna works without any connec
 - Four modes: `manual`, `accept edits`, `plan`, `auto`
 - Limited to the working folder; files that look like secrets are blocked
 
-**Not available**: internet search, code documentation library, image creation, electronic invoicing, tax returns, connected devices.
+**Not available**: code documentation library (offline), image creation, electronic invoicing, tax returns, connected devices.
 
 ## Installation
 
@@ -84,6 +88,7 @@ What the script installs: Homebrew, [Ollama](https://ollama.com) and [uv](https:
 | `luna "question"` | opens a conversation with this first message |
 | `luna --continue` or `-c` | resumes the last conversation of this folder |
 | `luna --resume` or `-r` | picks a past conversation of this folder |
+| `luna --web` | same, with web search on |
 | `luna -p "question"` | a single answer; edits and commands are refused, unless `--mode` is given |
 | `cat f.txt \| luna -p "Summarize"` | same, with standard input |
 
@@ -97,6 +102,7 @@ What the script installs: Homebrew, [Ollama](https://ollama.com) and [uv](https:
 | `/model`, `/think` | switch model, turn thinking on |
 | `/memory` | see the notes |
 | `/undo` | undo Luna's last file edit of this session; repeat to go further back |
+| `/web on`, `/web off` | turn web search on or off |
 | `/verify` | automatic tests: `on`, `off`, or the command to use for this folder |
 | `/init` | create a `LUNA.md`, instructions for this folder |
 | `/exit` | quit |
@@ -132,6 +138,16 @@ The spoken language is detected among English, French, Spanish, German, Italian 
 **Limits.** A sentence that starts with "Luna" wakes her, even if you are talking about someone else. With the speakers of the Mac, interrupting her while she talks is less reliable than with headphones. `wake_word` in `config.local.json` changes the word.
 
 Built with [onnx-asr](https://github.com/istupakov/onnx-asr) and Parakeet v3 (listening), Silero (speech detection) and [Piper](https://github.com/OHF-Voice/piper1-gpl) (speaking).
+
+## Web search
+
+Off at start. Type `/web on` in a conversation, or run `luna --web`. To keep it on, add `"web": true` to `config.local.json`.
+
+- **What leaves your Mac**: the words searched, sent to [DuckDuckGo](https://duckduckgo.com), and the addresses of the pages read, sent to their sites. Luna introduces herself to sites as "Luna".
+- **Your files stay closed to it**: as soon as a conversation contains a file, a folder, a calculation or a command output, the web is closed for that conversation. `/clear` starts a new one. Your saved notes, `LUNA.md` and the name of the working folder are still known to Luna: do not put anything confidential in them if you use the web.
+- **Pages are not trusted**: a page can contain false information, or text written to manipulate an assistant. Once a page is read, Luna asks before any edit, command or new note, whatever the mode.
+- **No local network**: only public internet addresses, on the usual ports. Your router, printer or connected devices cannot be reached.
+- **Limits**: some sites refuse programs, or need JavaScript or an account. PDF files on the web are not read. Search results come from DuckDuckGo, which may refuse too many searches in a short time.
 
 ## Working folder
 
@@ -200,7 +216,7 @@ In `manual` mode, a preview is shown before each file is created, and `/undo` ca
 
 | | |
 |---|---|
-| `main.py`, `agent.py`, `tools.py`, `data.py`, `finance.py`, `export.py`, `verify.py`, `voice.py` | interface, dialogue with the model, tools and protections, calculations, accounting, file creation, automatic tests, voice |
+| `main.py`, `agent.py`, `tools.py`, `data.py`, `finance.py`, `export.py`, `web.py`, `verify.py`, `voice.py` | interface, dialogue with the model, tools and protections, calculations, accounting, file creation, web search, automatic tests, voice |
 | `prompt.md` | the assistant's instructions |
 | `config.json` | default settings |
 | `config.local.json` | your settings: they take priority and updates keep them |

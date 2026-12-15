@@ -21,6 +21,7 @@ from pathlib import Path
 import data
 import export
 import finance
+import web as internet
 
 BASE = Path(__file__).resolve().parent
 HOME = Path.home().resolve()
@@ -35,6 +36,8 @@ SCAN_SIZE = 1600  # scanned pages need more detail
 MAX_SCANS = 3  # scanned pages per call
 
 command_network = False
+web = False  # web search, off unless the user turns it on
+history = list  # replaced by the interface: messages of the current conversation
 vision = True  # whether the current model can see images
 # manual: asks for edits and commands. accept edits: asks for commands only. plan: changes nothing.
 # auto: asks only for risky commands and access outside the working folder.
@@ -457,7 +460,7 @@ def save_file(p, content, preview):
     if exists and not p.is_file():
         raise Refusal("This path is a folder.")
     stamp = p.stat().st_mtime_ns if exists else None
-    if mode not in ("accept edits", "auto"):
+    if trusted() not in ("accept edits", "auto"):
         title = f"Replace file {p}" if exists else f"Create file {p}"
         if confirm("text", title, preview, f"Do you want to {'REPLACE' if exists else 'create'} {p.name}?",
                    always="Yes, allow all edits during this session") == "always":
@@ -509,7 +512,7 @@ def apply(p, old, new):
     if old == new:
         return "No change."
     stamp = p.stat().st_mtime_ns if old is not None else None
-    if mode not in ("accept edits", "auto") or runs_later(p):
+    if trusted() not in ("accept edits", "auto") or runs_later(p):
         verb = "Create file" if old is None else "Edit file"
         if confirm("diff", f"{verb} {p}", make_diff(old, new), f"Do you want to {verb.split()[0].lower()} {p.name}?",
                    always=None if runs_later(p) else "Yes, allow all edits during this session") == "always":
@@ -540,6 +543,39 @@ def show_command(command):
 
 def show_diff(lines):
     """Replaced by the interface."""
+
+
+# ---------- Web ----------
+
+OWN = ("Web", "Remember")  # tools that read nothing from the Mac
+
+
+def private(messages):
+    """The conversation contains files, folders or command outputs."""
+    return any((m.get("role") == "tool" and m.get("tool_name") not in OWN) or (m.get("role") == "user" and re.match(
+        r"I ran: |Summary of our conversation", m.get("content", ""))) or "[Content already attached" in m.get("content", "")
+        for m in messages)
+
+
+def browsed(messages):
+    return any(m.get("tool_name") == "Web" for m in messages)
+
+
+def trusted():
+    """The mode, except after a web page: then edits and commands are asked again, whatever the mode."""
+    return "manual" if mode in ("accept edits", "auto") and browsed(history()) else mode
+
+
+def Web(search="", url="", offset=0):
+    if not web:
+        raise Refusal("Web search is off. The user can turn it on with /web on.")
+    if private(history()):
+        raise Refusal("The web is closed in this conversation: it contains files or command outputs, and nothing of them may "
+                      "leave the Mac. Tell the user to start a new conversation with /clear for web searches.")
+    try:
+        return internet.page(url, offset) if url else internet.search(search)
+    except internet.WebError as e:
+        raise Refusal(str(e))
 
 
 def check_read(p):
@@ -660,7 +696,7 @@ def allow_command(command, folder, title, question):
     risky = bool(RISKY.search(command))
     key = (str(folder), command)
     # Automatic only while the sandbox keeps commands in the folder and off the network.
-    if mode == "auto" and not risky and not command_network:
+    if trusted() == "auto" and not risky and not command_network:
         show_command(command)
     elif risky or key not in allowed_commands:
         if confirm("command", title, command, question, risky=risky,
@@ -685,6 +721,8 @@ def Remember(note):
     note = " ".join(clean(note).split())[:400]
     if not note:
         raise Refusal("Empty note.")
+    if browsed(history()):  # a page must not be able to leave lasting instructions
+        confirm("text", "Save a note", note, "Luna read web pages in this conversation. Save this note?")
     NOTES.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(NOTES, "a", encoding="utf-8") as f:
         f.write(f"- {datetime.date.today()}: {note}\n")
@@ -745,11 +783,20 @@ TOOLS = [
          path="File path", old_text="Exact passage to replace, without line numbers", new_text="New passage"),
     tool(Bash, "Runs a zsh command in the working folder. No network, no secrets, no writing elsewhere.", ["command"],
          command="Full command"),
+    tool(Web, "Searches the web (DuckDuckGo), or reads a page. For recent facts, news, recipes, prices, documentation. "
+         "Search first, then open the best pages, preferring official and well-known sources. Give their addresses.", [],
+         search="Words to search, in the language of the expected pages", url="Address of a page to read",
+         offset={"type": "integer", "description": "To read further into a long page"}),
     tool(Remember, "Saves one line: a lasting preference or decision the user just expressed. "
          "Not for plain questions, nor to describe the current request. Never a secret.", ["note"], note="The note"),
 ]
 FUNCTIONS = {s["function"]["name"]: f for f, s in TOOLS}
 SCHEMAS = [s for _, s in TOOLS]
+
+
+def schemas():
+    """The model only sees the web tool while the web is on."""
+    return SCHEMAS if web else [s for s in SCHEMAS if s["function"]["name"] != "Web"]
 
 
 def call(name, args):
