@@ -1008,7 +1008,8 @@ def main():
                    help="another folder Luna can work in (can be repeated)")
     p.add_argument("--voice", action="store_true", help="start in hands-free voice mode")
     p.add_argument("--setup-voice", action="store_true", help="download the voice models (once)")
-    p.add_argument("--setup-docs", nargs="*", metavar="LANGUAGE", help="download or update the offline programming documentation")
+    p.add_argument("--setup-docs", nargs="*", metavar="LANGUAGE", help="index the offline programming documentation")
+    p.add_argument("--update-docs", nargs="*", metavar="LANGUAGE", help="download the latest programming documentation")
     p.add_argument("--web", action="store_true", help="turn web search on")
     p.add_argument("--mode", choices=["manual", "accept-edits", "plan", "auto"], default="manual",
                    help="what Luna may do without asking (default: manual)")
@@ -1019,9 +1020,9 @@ def main():
         if not path.is_dir() or tools.is_secret(path):
             sys.exit(f"luna: cannot use this folder: {folder}")
         tools.roots.append(path)
-    if args.setup_docs is not None:
+    if args.setup_docs is not None or args.update_docs is not None:
         try:
-            return library.setup(args.setup_docs)
+            return library.setup(args.setup_docs or args.update_docs or (), update=args.update_docs is not None)
         except library.LibraryError as e:
             sys.exit(f"luna: {e}")
     if args.setup_voice:

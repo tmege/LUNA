@@ -145,17 +145,18 @@ Built with [onnx-asr](https://github.com/istupakov/onnx-asr) and Parakeet v3 (li
 
 ## Programming documentation
 
-Installed with the rest: about 100 MB to download, 350 MB on the disk. Luna looks things up by herself; you can also ask "check the docs". To install, update or choose:
+The manuals are in this repository (`manuals/`, 31 MB), and indexed by the installation (350 MB on the disk, no connection needed). Luna looks things up by herself; you can also ask "check the docs".
 
 ```sh
-luna --setup-docs              # everything, or update what has changed
-luna --setup-docs python rust   # only these; a wrong name shows the list
+luna --setup-docs                # index the manuals of the repository again
+luna --update-docs               # download the latest versions from the internet
+luna --update-docs python rust   # only these; a wrong name shows the list
 ```
 
 We measured it on 20 precise questions (versions, options, recent features), with the 27b model: **4 right answers without the documentation, 19 with it**, then 10 of 10 on questions written afterwards. Each question was asked once. An answer takes longer, usually 20 to 60 seconds: she has to read.
 
 - It improves facts, not reasoning: code still has to be read and tested. She can also misread a page.
-- The documentation comes from [DevDocs](https://devdocs.io), which republishes official manuals, and from the public repositories of [Go](https://go.dev), [Swift](https://github.com/swiftlang/swift-book) and SAP ([ABAP cheat sheets](https://github.com/SAP-samples/abap-cheat-sheets), [Clean ABAP](https://github.com/SAP/styleguides)). Each one keeps its own license; nothing is redistributed here, your Mac downloads it directly.
+- The documentation comes from [DevDocs](https://devdocs.io), which republishes official manuals, and from the public repositories of [Go](https://go.dev), [Swift](https://github.com/swiftlang/swift-book) and SAP ([ABAP cheat sheets](https://github.com/SAP-samples/abap-cheat-sheets), [Clean ABAP](https://github.com/SAP/styleguides)). Each one belongs to its authors and [keeps its own license](manuals/LICENSES.md), which is not the one of Luna.
 - Commercial books and the rest of the SAP documentation are not included: they are not free.
 
 ## Web search

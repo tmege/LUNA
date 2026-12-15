@@ -1,13 +1,14 @@
 """Offline programming documentation: official manuals, downloaded once, then searched on this Mac.
 
 Most sets come from DevDocs (https://devdocs.io), which republishes official documentation in a clean form; a few come
-from their public repositories. Nothing is redistributed with Luna: each user downloads them, under their own licenses.
-Each set is one SQLite file in library/, with a full-text index.
+from their public repositories. Their text is in manuals/, compressed, each under its own license (manuals/LICENSES.md).
+The installation turns each one into a SQLite file with a full-text index, in library/: no connection is needed.
 """
 import gzip
 import html
 import io
 import json
+import lzma
 import os
 import re
 import sqlite3
@@ -21,6 +22,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 FOLDER = Path(__file__).resolve().parent / "library"
+MANUALS = Path(__file__).resolve().parent / "manuals"  # in the repository
 LIST = "https://devdocs.io/docs.json"
 SET = "https://documents.devdocs.io/{}/{}.json"
 RAW = "https://raw.githubusercontent.com/"
@@ -271,6 +273,52 @@ def simple(name):
     return re.sub(r"\s*\(.*\)$", "", name.strip()).lower()
 
 
+def pack():
+    """For the maintainer: library/ -> manuals/, once downloaded with `luna --update-docs`."""
+    MANUALS.mkdir(exist_ok=True)
+    licenses = ["# Licenses of the manuals", "", "The files of this folder are the text of official documentation, reformatted (text only, cut into "
+                "sections) for offline search. They belong to their authors and keep their own licenses, listed here. The license of Luna does "
+                "not apply to them. Each section keeps the address of its source.", ""]
+    for name, about in installed().items():
+        con = connect(name)
+        names = {}
+        for n, i in con.execute("SELECT name, id FROM names ORDER BY rowid"):
+            names.setdefault(i, []).append(n)
+        rows = [json.dumps(about, ensure_ascii=False)]
+        for i, page, anchor, title, source, body in con.execute("SELECT * FROM sections ORDER BY id"):
+            if "ietf.org" in source:  # RFCs may only be copied unmodified: luna --update-docs http brings them
+                continue
+            rows.append(json.dumps([page, anchor, title, source, names.get(i, []), zlib.decompress(body).decode()], ensure_ascii=False, separators=(",", ":")))
+        con.close()
+        (MANUALS / f"{name}.xz").write_bytes(lzma.compress("\n".join(rows).encode(), preset=9 | lzma.PRESET_EXTREME))
+        origin = SETS[name][1]
+        origin = f"https://github.com/{'/'.join(origin[7:].split('/')[:2])}" if origin.startswith("github:") else f"https://devdocs.io/{origin}/"
+        licenses += [f"## {about['label']} {about.get('shown', '')}".strip(), "", about.get("license") or "See the source.", "", f"Obtained from {origin}", ""]
+    (MANUALS / "LICENSES.md").write_text("\n".join(licenses), encoding="utf-8")
+
+
+def unpack(name):
+    """Builds a set from the repository. Returns None if this Mac already has it, or a newer one."""
+    file = MANUALS / f"{name}.xz"
+    if not file.is_file():
+        raise LibraryError("not in this copy of Luna. Try: luna --update-docs " + name)
+    with lzma.open(file, "rt", encoding="utf-8") as f:
+        about = json.loads(f.readline())
+        if installed().get(name, {}).get("date", "") >= about["date"]:
+            return None
+
+        def pages():
+            for line in f:
+                page, anchor, title, source, names, text = json.loads(line)
+                yield page, [(anchor, title, names, text)], source
+        return describe(name, build(name, pages(), {k: v for k, v in about.items() if k != "sections"}))
+
+
+def describe(name, n):
+    about = installed()[name]
+    return f"{about['label']} {about.get('shown', '')}".strip() + f", {n:,} sections, {(FOLDER / f'{name}.db').stat().st_size / 1e6:.0f} MB"
+
+
 def install(name, found):
     """Downloads and indexes a set. Returns a description, or None if it is already up to date."""
     label, origin, *more = SETS[name]
@@ -313,22 +361,22 @@ def install(name, found):
             text = download(url).decode("utf-8", "replace")
             yield path, markdown_sections(text) if url.endswith(".md") else html_sections(text, {})[0], url
     shown = version.split()[0] if not origin.startswith("github:") and len(version.split()) > 1 else ""
-    n = build(name, pages(), {"label": label, "version": version, "shown": shown, **about})
-    return f"{label} {shown}".strip() + f", {n:,} sections, {(FOLDER / f'{name}.db').stat().st_size / 1e6:.0f} MB"
+    return describe(name, build(name, pages(), {"label": label, "version": version, "shown": shown, "date": time.strftime("%Y-%m-%d"), **about}))
 
 
-def setup(names=()):
-    """luna --setup-docs. Returns the number of sets that failed."""
+def setup(names=(), update=False):
+    """luna --setup-docs: from the repository. luna --update-docs: latest versions, from the internet. Returns the number of failures."""
     wrong = [n for n in names if n not in SETS]
     if wrong:
         raise LibraryError(f"Unknown: {', '.join(wrong)}. Choose among: {', '.join(SETS)}")
-    print("Downloading the programming documentation (about 100 MB), then indexing it. This takes a few minutes.")
-    found, failed = json.loads(download(LIST)), 0
+    print("Downloading the latest programming documentation (about 100 MB if everything has changed)." if update
+          else "Indexing the programming documentation: about a minute.")
+    found, failed = json.loads(download(LIST)) if update else None, 0
     for name in names or SETS:
         try:
-            done = install(name, found)
+            done = install(name, found) if update else unpack(name)
             print(f"  ✓ {done or SETS[name][0] + ': up to date'}", flush=True)
-        except (LibraryError, ValueError, KeyError, sqlite3.Error, tarfile.TarError, EOFError) as e:
+        except (LibraryError, ValueError, KeyError, sqlite3.Error, tarfile.TarError, lzma.LZMAError, OSError, EOFError) as e:
             failed += 1
             (FOLDER / f"{name}.part").unlink(missing_ok=True)
             print(f"  ✗ {SETS[name][0]}: {e}", file=sys.stderr, flush=True)
@@ -454,4 +502,4 @@ def read(reference, offset=0, size=6000):
 
 
 if __name__ == "__main__":
-    sys.exit(setup(sys.argv[1:]))
+    sys.exit(pack() if sys.argv[1:] == ["--pack"] else setup(sys.argv[1:]))

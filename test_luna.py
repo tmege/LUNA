@@ -780,7 +780,7 @@ class Tests(unittest.TestCase):
                            "attribution": "&copy; Python<br>PSF License"}],
             library.SET.format("python~3.15", "index"): {"entries": [{"name": "itertools.batched()", "path": "library/itertools#itertools.batched"}]},
             library.SET.format("python~3.15", "db"): {"library/itertools": page}}
-        for obj, name, value in ((library, "FOLDER", self.d / "library"), (library, "download", lambda url: json.dumps(files[url]).encode())):
+        for obj, name, value in ((library, "FOLDER", self.d / "library"), (library, "MANUALS", self.d / "manuals"), (library, "download", lambda url: json.dumps(files[url]).encode())):
             m = mock.patch.object(obj, name, value)
             m.start()
             self.addCleanup(m.stop)
@@ -790,8 +790,8 @@ class Tests(unittest.TestCase):
         self.assertNotIn("Docs", [s["function"]["name"] for s in tools.schemas()])
         self.assertIn("--setup-docs", tools.call("Docs", {"query": "batched"})[0])
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(library.setup(["python"]), 0)
-            self.assertEqual(library.setup(["python"]), 0)
+            self.assertEqual(library.setup(["python"], update=True), 0)
+            self.assertEqual(library.setup(["python"], update=True), 0)
         self.assertIn("Python 3.15.3", out.getvalue())  # the latest version, not the last updated
         self.assertIn("up to date", out.getvalue())
         self.assertIn("PSF License", library.installed()["python"]["license"])
@@ -814,6 +814,15 @@ class Tests(unittest.TestCase):
         self.assertFalse(tools.private([{"role": "tool", "tool_name": "Docs", "content": text}]))
         with self.assertRaises(library.LibraryError):
             library.setup(["nothing"])
+        # Through the repository: same content, without any download.
+        library.pack()
+        self.assertIn("PSF License", (library.MANUALS / "LICENSES.md").read_text())
+        with mock.patch.object(library, "download", side_effect=AssertionError("no network")), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(library.setup(["python"]), 0)
+            self.assertIn("up to date", out.getvalue())
+            (library.FOLDER / "python.db").unlink()
+            self.assertEqual(library.setup(["python"]), 0)
+        self.assertEqual(tools.call("Docs", {"query": "itertools.batched", "language": "py"})[0], text)
 
     def test_no_insisting(self):
         """The same call is not made twice, and a tool used too often tells the model to conclude."""
@@ -844,10 +853,10 @@ class Tests(unittest.TestCase):
         """A failed download leaves the previous documentation in place."""
         self.docs()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            library.setup(["python"])
+            library.setup(["python"], update=True)
             before = (library.FOLDER / "python.db").read_bytes()
             with mock.patch.object(library, "installed", return_value={}), mock.patch.object(library, "build", side_effect=library.LibraryError("cut")):
-                self.assertEqual(library.setup(["python"]), 1)
+                self.assertEqual(library.setup(["python"], update=True), 1)
         self.assertEqual([p.name for p in library.FOLDER.iterdir()], ["python.db"])
         self.assertEqual((library.FOLDER / "python.db").read_bytes(), before)
 
