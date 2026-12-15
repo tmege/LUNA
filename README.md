@@ -145,7 +145,7 @@ Built with [onnx-asr](https://github.com/istupakov/onnx-asr) and Parakeet v3 (li
 
 ## Programming documentation
 
-Installed with the rest: about 150 MB to download, 350 MB on the disk. Luna looks things up by herself; you can also ask "check the docs". To install, update or choose:
+Installed with the rest: about 100 MB to download, 350 MB on the disk. Luna looks things up by herself; you can also ask "check the docs". To install, update or choose:
 
 ```sh
 luna --setup-docs              # everything, or update what has changed

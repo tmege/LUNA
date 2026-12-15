@@ -322,7 +322,7 @@ def setup(names=()):
     wrong = [n for n in names if n not in SETS]
     if wrong:
         raise LibraryError(f"Unknown: {', '.join(wrong)}. Choose among: {', '.join(SETS)}")
-    print("Downloading the programming documentation (about 150 MB), then indexing it. This takes a few minutes.")
+    print("Downloading the programming documentation (about 100 MB), then indexing it. This takes a few minutes.")
     found, failed = json.loads(download(LIST)), 0
     for name in names or SETS:
         try:
