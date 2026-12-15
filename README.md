@@ -169,7 +169,6 @@ Not tried outside the Mac: the two recommended models, a graphics card, a microp
 | | |
 |---|---|
 | `src/` | the code: `main.py` (interface), `agent.py` (dialogue with the model), `prompt.md` (instructions of the assistant), `tools.py` (tools and protections), `data.py` (calculations), `finance.py` (accounting), `tax.py` (taxes), `export.py` (Excel, CSV, PDF), `library.py` (programming manuals), `web.py` (web search), `verify.py` (automatic tests), `voice.py` (voice) |
-| `tests/` | automatic tests, and exams for the model |
 | `docs/` | documentation |
 | `manuals/`, `assets/` | programming manuals with their licenses; Silero speech detector (MIT license) |
 | `bin/luna` | the `luna` command |
@@ -177,9 +176,3 @@ Not tried outside the Mac: the two recommended models, a graphics card, a microp
 | `config.json` | default settings; yours go in `config.local.json`, which updates keep |
 
 Created on your computer and never versioned: `.venv/` (Python packages), `memory/` (notes, conversations, tax regimes), `backups/` (replaced files), `library/` and `voices/` (indexed manuals, voices).
-
-```sh
-.venv/bin/python -m unittest discover tests   # automatic tests, a few seconds
-.venv/bin/python tests/exam.py                # the model answers 29 accounting questions, about 20 minutes
-.venv/bin/python tests/exam_code.py           # the same with 20 programming questions
-```

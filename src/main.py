@@ -1,6 +1,7 @@
 """Luna: terminal interface."""
 import argparse
 import contextlib
+import ctypes
 import os
 import re
 import select
@@ -17,7 +18,9 @@ from prompt_toolkit.application import Application
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.filters import Condition, completion_is_selected
 from prompt_toolkit.formatted_text import FormattedText
+from prompt_toolkit.input.ansi_escape_sequences import ANSI_SEQUENCES
 from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import Layout, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.output import create_output
@@ -90,6 +93,23 @@ def short(path):
 
 
 # ---------- Menus and permissions ----------
+
+NEW_LINE = "option+enter" if tools.MAC else "alt+enter"
+# Enter with shift, alt or command, in the terminals that tell it apart.
+ANSI_SEQUENCES.update({seq: Keys.ControlJ for n in (2, 3, 4, 9) for seq in (f"\x1b[13;{n}u", f"\x1b[27;{n};13~")})
+
+
+def modifier_held():
+    """Whether option, shift or command is down. Most Mac terminals send the same thing for enter and option+enter: the system knows."""
+    if not tools.MAC:
+        return False
+    try:
+        system = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        system.CGEventSourceFlagsState.restype, system.CGEventSourceFlagsState.argtypes = ctypes.c_uint64, [ctypes.c_int32]
+        return bool(system.CGEventSourceFlagsState(0) & 0x1A0000)
+    except (OSError, AttributeError):
+        return False
+
 
 def menu(options, start=0):
     """Arrow-key menu. Returns the index, or None with Esc or Ctrl-C."""
@@ -657,7 +677,7 @@ class App:
             t.add_row("", "")
             for k, v in (("@path", "Attach a file, image or PDF (or drop it in the window)"), ("!command", "Run a shell command yourself"),
                          ("shift+tab", "Switch mode: manual, accept edits, plan, auto"),
-                         ("esc", "Interrupt Luna"), ("ctrl+j", "New line (or \\ then enter)"),
+                         ("esc", "Interrupt Luna"), (NEW_LINE, "New line"),
                          ("ctrl+c twice", "Quit")):
                 t.add_row(Text(k, ACCENT), v)
             console.print(Padding(t, (0, 2)))
@@ -820,6 +840,8 @@ class App:
         @kb.add("enter", filter=~completion_is_selected)
         def _(e):
             b = e.current_buffer
+            if modifier_held():
+                return b.insert_text("\n")
             if b.document.text_before_cursor.endswith("\\"):
                 b.delete_before_cursor()
                 b.insert_text("\n")

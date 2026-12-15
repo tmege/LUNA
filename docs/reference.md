@@ -46,7 +46,7 @@ Every command, setting and limit. To begin, read the [user guide](guide.md) inst
 | Esc | interrupt |
 | Shift+Tab or `/mode` | switch mode (see below) |
 | `/add-dir folder` | let her work in another folder too |
-| Ctrl+J | new line |
+| Option+Enter or Shift+Enter | new line. On Linux: Alt+Enter. On Windows, where the terminal uses Alt+Enter for full screen: end the line with `\`, then Enter. Ctrl+J works everywhere |
 
 ## Modes
 
@@ -125,7 +125,7 @@ Describe your regime once: "UK employee, 2026-27: allowance 12,570, then 20% up 
 - **No tax rate is included in Luna**: they change every year. She uses yours, or those she reads in a file or on the web (`/web on`). Values that come from her memory are flagged: check them.
 - Every formula is shown next to its result. **Read them**: the arithmetic is exact, but the model can misunderstand a rule, such as what a cap applies to.
 - Saved regimes are text files in `memory/regimes/`, that you can correct by hand. Update them every year.
-- The engine gives the same results as official examples or tables from France, Japan, the United Kingdom and Germany (in the automatic tests). This says nothing about your own rules: have what you declare checked.
+- The engine gives the same results as official examples or tables from France, Japan, the United Kingdom and Germany . This says nothing about your own rules: have what you declare checked.
 - The journal operations above (income statement, balance sheet, VAT by month) still follow the **French** chart of accounts.
 
 ## Creating files

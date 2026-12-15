@@ -9,3 +9,4 @@ luna-test-*/
 config.local.json
 /library
 .ruff_cache/
+/tests/

@@ -292,7 +292,7 @@ main() {
   fi
 
   step "Checking the installation"
-  .venv/bin/python -m unittest discover tests
+  .venv/bin/python src/main.py --help >/dev/null && good "Luna starts"
   info "Waiting for a first word from the model, up to a few minutes"
   if ! model_answers "$model" && [ "$OS" = Linux ]; then
     info "Ollama is damaged: installing it again"

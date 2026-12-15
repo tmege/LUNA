@@ -27,7 +27,7 @@ To show her a file, **drag it into the window**, or type `@` and choose it.
 | To… | Do… |
 |---|---|
 | interrupt her | Esc |
-| start a new line without sending | Ctrl + J |
+| start a new line without sending | Option + Enter on a Mac, Alt + Enter on Linux |
 | change the subject | `/clear` |
 | go back to a past conversation | `/resume` |
 | see all the commands | `/help` |
