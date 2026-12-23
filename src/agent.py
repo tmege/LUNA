@@ -45,7 +45,7 @@ If asked about your abilities or possible improvements, start from this list.
 DOCS = {True: "- Look up the official programming documentation, offline (Docs tool).",
         False: "- Programming documentation, offline: not installed. The user can install it with `luna --setup-docs`."}
 WEB = {False: "You cannot: go on the internet, not even with a command such as curl (commands have no network), create images, act "
-              "without being spoken to. The user can turn web search on with /web on.",
+              "without being spoken to. Web search is OFF. If a request needs the internet, or if the user says that you have access, your first sentence tells them to type /web on, then to ask again.",
        True: "- Search the web and read pages (Web tool). It is ON: use it for anything recent or that you are unsure of (news, versions, "
              "prices, recipes, documentation). Only if the tool answers that the web is closed, tell the user to type /clear.\n"
              "You cannot: use the network in commands, create images, act without being spoken to."}

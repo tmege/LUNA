@@ -102,7 +102,7 @@ The first time, on a Mac, let the Terminal use the microphone. Permissions are a
 
 ## 9. Search the web
 
-It is off at start. Type `/web on` to turn it on, `/web off` to turn it off. The words you search then go to the internet.
+It is off at start. Type `/web` to turn it on, and again to turn it off. The words you search then go to the internet.
 
 As soon as a conversation contains one of your files, the web is closed in it: nothing of your documents can leave. To search, open a new conversation with `/clear`.
 

@@ -28,6 +28,7 @@ from prompt_toolkit.renderer import Renderer
 from prompt_toolkit.styles import Style
 from rich.console import Console, Group
 from rich.live import Live
+from rich.live_render import LiveRender
 from rich.markdown import Heading, Markdown
 from rich.padding import Padding
 from rich.panel import Panel
@@ -66,7 +67,7 @@ COMMANDS = {
     "/resume": "Resume a past conversation from this folder",
     "/think": "Turn thinking on or off (slower, better on hard problems)",
     "/undo": "Undo Luna's last file edit",
-    "/web": "Web search: on or off (off at start, unless set in config.local.json)",
+    "/web": "Turn web search on or off (off at start, unless set in config.local.json)",
     "/verify": "Automatic tests after code edits: on, off, or a command to use here",
     "/voice": "Talk with Luna hands-free: say her name, then your request",
     "/exit": "Quit",
@@ -234,6 +235,49 @@ def bullet(content, style="white"):
     return t
 
 
+class Resized(LiveRender):
+    """When the window gets narrower, the terminal folds the lines already shown: they take more rows, all to be erased."""
+    widths = ()
+
+    def __rich_console__(self, cons, options):
+        lines = [[]]
+        for segment in super().__rich_console__(cons, options):
+            if segment.text == "\n":
+                lines.append([])
+            else:
+                lines[-1].append(segment)
+        for i, line in enumerate(lines):
+            text = "".join(s.text for s in line if not s.control)
+            extra = len(text) - len(text.rstrip())  # spaces at the end would be folded too
+            while extra and line:
+                last = line.pop()
+                kept = last.text[:-extra] if extra < len(last.text) else ""
+                extra -= len(last.text) - len(kept)
+                if kept:
+                    line.append(Segment(kept, last.style))
+            yield from line
+            if i < len(lines) - 1:
+                yield Segment.line()
+        self.widths = [sum(s.cell_length for s in line) for line in lines]
+
+    def rows(self):
+        return sum(max(1, -(-w // max(1, console.width))) for w in self.widths)
+
+    def position_cursor(self):
+        self._shape = self._shape and (self._shape[0], self.rows())
+        return super().position_cursor()
+
+    def restore_cursor(self):
+        self._shape = self._shape and (self._shape[0], self.rows())
+        return super().restore_cursor()
+
+
+class Redraw(Live):
+    def __init__(self, *args, **options):
+        super().__init__(*args, **options)
+        self._live_render = Resized(self.get_renderable(), vertical_overflow=self.vertical_overflow)
+
+
 class Progress:
     """Animated line: what is going on, for how long, and the text being written."""
 
@@ -294,7 +338,7 @@ def running(stop):
     """Animation while a command runs. Esc stops it."""
     progress = Progress(None)
     progress.label = "Running…"
-    with Keys(stop) as keys, Live(progress, console=console, refresh_per_second=10, transient=True):
+    with Keys(stop) as keys, Redraw(progress, console=console, refresh_per_second=10, transient=True):
         yield
     Keys.late += keys.typed
 
@@ -420,7 +464,7 @@ class App:
 
         with Keys(self.interrupt) as keys:
             try:
-                with Live(progress, console=console, refresh_per_second=10, transient=True):
+                with Redraw(progress, console=console, refresh_per_second=10, transient=True):
                     for kind, piece in self.agent.stream(messages):
                         if kind == "done":
                             message = piece
@@ -618,7 +662,7 @@ class App:
                     yield Text("● I'm listening, go ahead", f"bold {ACCENT}")
                 else:
                     yield Text(f'○ Say "{wake}" · esc to leave', "dim")
-        with Keys(left.set), Live(Status(), console=console, refresh_per_second=8, transient=True):
+        with Keys(left.set), Redraw(Status(), console=console, refresh_per_second=8, transient=True):
             while not left.is_set():
                 if talk.ears.error:
                     raise voice.VoiceError(talk.ears.error)
@@ -748,7 +792,7 @@ class App:
         elif name == "/web":
             rest = line[len(name):].strip().lower()
             if rest not in ("on", "off"):
-                return say(f"  ⎿  Web search is {'on' if tools.web else 'off'}. Type /web on or /web off.")
+                rest = "off" if tools.web else "on"
             if (rest == "on") != tools.web:
                 tools.web = rest == "on"
                 ag.messages += [core.message("user", core.WEB_ON if tools.web else core.WEB_OFF), core.message("assistant", "Understood.")]
@@ -756,8 +800,8 @@ class App:
             if tools.web and tools.private(ag.messages):
                 say("  ⎿  Web search on, but closed in this conversation: it contains files or command outputs. /clear opens a new one.", "red")
             else:
-                say("  ⎿  Web search on: your searches are sent to DuckDuckGo. Conversations that contain files stay closed to the web."
-                    if tools.web else "  ⎿  Web search off")
+                say("  ⎿  Web search is now ON: your searches are sent to DuckDuckGo. Conversations that contain files stay closed to the web."
+                    if tools.web else "  ⎿  Web search is now off")
         elif name == "/think":
             core.CONFIG["think"] = not core.CONFIG["think"]
             say(f"  ⎿  Thinking {'on' if core.CONFIG['think'] else 'off'}")

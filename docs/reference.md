@@ -37,7 +37,7 @@ Every command, setting and limit. To begin, read the [user guide](guide.md) inst
 | `/model`, `/think` | switch model, turn thinking on |
 | `/memory` | see the notes |
 | `/undo` | undo Luna's last file edit of this session; repeat to go further back |
-| `/web on`, `/web off` | turn web search on or off |
+| `/web` | turn web search on or off (`/web on` and `/web off` also work) |
 | `/verify` | automatic tests: `on`, `off`, or the command to use for this folder |
 | `/init` | create a `LUNA.md`, instructions for this folder |
 | `/exit` | quit |
