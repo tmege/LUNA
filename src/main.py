@@ -41,6 +41,7 @@ import agent as core
 import browser
 import data
 import library
+import monitor
 import tools
 import verify
 import voice
@@ -72,13 +73,13 @@ COMMANDS = {
     "/undo": "Undo Luna's last file edit",
     "/web": "Turn web search on or off (off at start, unless set in config.local.json)",
     "/verify": "Automatic tests after code edits: on, off, or a command to use here",
-    "/voice": "Talk with Luna hands-free: say her name, then your request",
+    "/voice": "Turn the microphone on or off: say \"Hey Luna\", then your request",
     "/exit": "Quit",
 }
 SPINNER = "·✢✳✶✻✽✻✶✳✢"
 console = Console(highlight=False)
 STYLE = Style.from_dict({
-    "prompt": "bold", "bottom-toolbar": "noreverse #888888", "mode": f"noreverse bold {ACCENT}",
+    "prompt": "bold", "bottom-toolbar": "noreverse #888888", "mode": f"noreverse bold {ACCENT}", "warning": "noreverse bold #e5484d",
     "selected": f"bold {ACCENT}", "dim": "#888888",
     "completion-menu": "bg:default", "completion-menu.completion": "bg:default #888888",
     "completion-menu.completion.current": f"noreverse bg:default bold {ACCENT}",
@@ -375,6 +376,10 @@ class Draft:
 draft = Draft()
 
 
+class Spoken(str):
+    """A request that was said, not typed: it is answered out loud."""
+
+
 @contextlib.contextmanager
 def typing():
     """During a whole turn, keys are neither shown by the terminal nor lost, even between two steps."""
@@ -538,7 +543,9 @@ class App:
         self.agent = core.Agent()
         self.last_interrupt = 0.0
         self.verify = True
-        self.mouth = None  # speaks the answers in voice mode
+        self.mouth = None  # speaks the current answer, when the request was spoken
+        self.talk = None  # the open microphone and the voice
+        self.wanted, self.deaf, self.opened = False, "", 0.0
         tools.suspicious = self.suspicious
 
     # ----- One turn -----
@@ -701,108 +708,135 @@ class App:
 
     # ----- Voice -----
 
-    def talk(self):
-        """Hands-free conversation, until Esc or a goodbye."""
-        wake = str(core.CONFIG["wake_word"]).capitalize()
-        ears = None
-        normal_ask, normal_mode = tools.ask, tools.mode
-        try:
-            with console.status("Waking up the ears and the voice…"):
-                self.mouth = voice.Mouth(core.CONFIG["voices"])
+    def listen(self, asked=False):
+        """Opens the microphone in the background: Luna can be called while the keyboard stays usable. asked: by the user, who wants to know why it fails."""
+        def work():
+            try:
+                if not voice.installed(core.CONFIG["voices"]):
+                    raise voice.VoiceError("it is not installed")
+                if not voice.alone():
+                    raise voice.VoiceError("another Luna window is already listening")
+                mouth = voice.Mouth(core.CONFIG["voices"])
                 ears = voice.Ears()
                 ears.ready.wait()
-            if ears.error:
-                raise voice.VoiceError(ears.error)
+                if ears.error:
+                    raise voice.VoiceError(ears.error)
+                if not self.wanted:  # turned off while it was loading
+                    return ears.close()
+                self.opened = time.time()
+                self.talk = voice.Conversation(ears, mouth, str(core.CONFIG["wake_word"]).title())
+            except (ImportError, voice.VoiceError, OSError) as e:
+                self.wanted = False
+                self.deaf = str(e)
+                voice.leave()
+        self.wanted, self.deaf = True, ""
+        if asked:
+            with console.status("Waking up the ears and the voice…"):
+                work()
+        else:
+            threading.Thread(target=work, daemon=True).start()
 
-            def ask_aloud(*args, **kwargs):
-                self.mouth.tell("permission")
-                return normal_ask(*args, **kwargs)
-            tools.ask, tools.mode = ask_aloud, "manual"  # anyone in the room can talk: edits always need the keyboard
-            talk = voice.Conversation(ears, self.mouth, wake)
-            say(f'  ⎿  Voice mode · say "{wake}", then your request · "{wake}, stop" to interrupt · esc to leave')
-            say("     Everything stays on this computer, nothing is recorded. Permissions are given on the keyboard.")
-            request = None
-            while True:
-                if request is None:
-                    request = self.hear(talk, wake)
-                if request is None or voice.is_order(request, voice.LEAVE):
-                    break
-                if voice.is_order(request, voice.STOP):
-                    request = None
-                elif not request:
-                    voice.chime()
-                    talk.stay_open(8)
-                    request = None
-                else:
-                    request = self.answer(talk, request)
-        except (ImportError, voice.VoiceError, OSError) as e:
-            say(f"  ⎿  Voice is not available: {e}", "red")
-            say(f"     To install it, run: {core.tools.BASE}/install.sh")
-        except KeyboardInterrupt:
-            pass
-        finally:
-            tools.ask, tools.mode = normal_ask, normal_mode
-            if self.mouth:
-                self.mouth.stop()
-            if ears:
-                ears.close()
-            self.mouth = None
-        say("  ⎿  Voice mode off, the microphone is closed")
+    def stop_listening(self):
+        self.wanted, talk, self.talk = False, self.talk, None
+        if talk:
+            talk.mouth.stop()
+            talk.ears.close()
+        voice.leave()
 
-    def hear(self, talk, wake):
-        """Waits for a sentence meant for Luna. None when the user leaves with Esc."""
-        left, start = threading.Event(), time.time()
+    def ear(self):
+        """State of the microphone, for the status bar: always visible while it is open."""
+        if self.wanted and not self.talk:
+            return "voice loading… · "
+        if not self.talk:
+            return ""
+        ears = self.talk.ears
+        if ears.error:
+            return "🎙 stopped (/voice) · "
+        if time.time() - self.opened > 5 and ears.level == 0:
+            return "🎙 no sound: allow the microphone · "
+        return "🎙 hearing… · " if ears.hearing else "🎙 go ahead · " if time.time() < self.talk.open_until else f'🎙 say "{self.talk.wake}" · '
 
-        class Status:
-            def __rich_console__(self, cons, options):
-                if time.time() - start > 5 and talk.ears.level == 0:
-                    yield Text("● No sound from the microphone. Allow it for this terminal: System Settings > "
-                               "Privacy & Security > Microphone, then restart the terminal", "bold red")
-                elif talk.ears.hearing:
-                    yield Text("● Hearing…", f"bold {ACCENT}")
-                elif time.time() < talk.open_until:
-                    yield Text("● I'm listening, go ahead", f"bold {ACCENT}")
-                else:
-                    yield Text(f'○ Say "{wake}" · esc to leave', "dim")
-        with Keys(left.set, keep=False), Redraw(Status(), console=console, refresh_per_second=8, transient=True):
-            while not left.is_set():
-                if talk.ears.error:
-                    raise voice.VoiceError(talk.ears.error)
-                request = talk.next()
-                if request is not None:
-                    return request
-        return None
+    def sort(self, heard):
+        """What to do with a sentence: returns the request, or None when there is nothing to answer."""
+        if heard is None or not self.talk:
+            return None
+        if voice.is_order(heard, voice.LEAVE):
+            return Spoken("/voice off")
+        if voice.is_order(heard, voice.STOP):
+            return None
+        if not heard:
+            voice.chime()
+            self.talk.stay_open(8)
+            return None
+        return Spoken(heard)
 
-    def answer(self, talk, request):
-        """Answers aloud. Returns the new request when the user interrupts with one."""
-        console.print(Rule(style="dim"))
-        say("🎙 " + request, "")
-        console.print()
-        self.mouth.start()
-        self.mouth.lang = voice.language(request, self.mouth.lang)  # before a short answer such as "Rome."
-        talk.open_until = 0.0
-        finished, interruption = threading.Event(), []
+    @contextlib.contextmanager
+    def overhear(self, act):
+        """Calls act(sentence) for each sentence meant for Luna, in the background."""
+        finished = threading.Event()
 
         def watch():
             while not finished.is_set():
-                heard = talk.next()
-                if heard is not None:
-                    interruption.append(heard)
-                    self.interrupt()
-                    return
-        watcher = threading.Thread(target=watch, daemon=True)
-        watcher.start()
-        self.turn(f"{request}{DICTATED}. Current time, reliable: {time.strftime('%H:%M')}. The transcription may "
-                  f"contain mistakes. Your answer will be read out loud, in {voice.NAMES[self.mouth.lang]}: short sentences, "
-                  "no list, table or formatting. One to three sentences are enough, unless asked for a story, a recipe "
-                  "or details.]")
-        with Keys(self.mouth.stop, keep=False):
-            self.mouth.wait()
-        finished.set()
-        watcher.join()
-        console.print()
-        talk.stay_open()
-        return interruption[0] if interruption else None
+                if self.talk and not self.talk.ears.error:
+                    heard = self.talk.next()
+                    if heard is not None and not finished.is_set():
+                        act(heard)
+                else:
+                    time.sleep(0.2)
+        thread = threading.Thread(target=watch, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            finished.set()
+            thread.join(timeout=1)
+
+    def written(self, line):
+        """A typed request. "Luna, stop" also interrupts it; another spoken request waits for its turn."""
+        def act(heard):
+            if voice.is_order(heard, voice.STOP):
+                self.interrupt()
+            elif request := self.sort(heard):
+                draft.queue.append(request)
+        with self.overhear(act), typing():
+            self.turn(*attach(line))
+
+    def answer(self, request):
+        """Answers a spoken request aloud. Calling Luna again interrupts her; the new request comes next."""
+        self.mouth = mouth = self.talk.mouth
+        normal_ask, normal_mode = tools.ask, tools.mode
+
+        def ask_aloud(*args, **kwargs):
+            mouth.tell("permission")
+            return normal_ask(*args, **kwargs)
+
+        def act(heard):
+            self.interrupt()
+            if request := self.sort(heard):
+                again.append(request)
+        again = []
+        tools.ask = ask_aloud
+        if tools.mode in ("accept edits", "auto"):
+            tools.mode = "manual"  # anyone in the room can talk: edits always need the keyboard
+        try:
+            mouth.start()
+            mouth.lang = voice.language(request, mouth.lang)  # before a short answer such as "Rome."
+            self.talk.open_until = 0.0
+            with self.overhear(act), typing():
+                self.turn(f"{request}{DICTATED}. Current time, reliable: {time.strftime('%H:%M')}. The transcription may "
+                          f"contain mistakes. Your answer will be read out loud, in {voice.NAMES[mouth.lang]}: short sentences, "
+                          "no list, table or formatting. One to three sentences are enough, unless asked for a story, a recipe "
+                          "or details.]")
+                progress = Progress(None)
+                progress.label = "Speaking…"
+                with Keys(mouth.stop), Redraw(progress, console=console, refresh_per_second=10, transient=True):
+                    mouth.wait(lambda: bool(draft.queue))
+                mouth.stop()
+            draft.queue[:0] = again
+            if self.talk:
+                self.talk.stay_open()
+        finally:
+            tools.ask, tools.mode, self.mouth = normal_ask, normal_mode if tools.mode == "manual" else tools.mode, None
 
     # ----- Commands -----
 
@@ -859,7 +893,19 @@ class App:
                                 core.message("assistant", "Understood.")]
             say(f"  ⎿  Luna can now read and write in {short(path)} until you quit")
         elif name == "/voice":
-            self.talk()
+            rest = line[len(name):].strip().lower()
+            if rest == "on" or (rest != "off" and not self.wanted):
+                if not self.wanted:
+                    self.listen(asked=True)
+                if self.talk:
+                    say(f'  ⎿  Voice on · say "{self.talk.wake}", then your request · "{self.talk.wake.split()[-1]}, stop" to interrupt. You can still type.')
+                    say("     Everything stays on this computer, nothing is recorded. Permissions are given on the keyboard.")
+                else:
+                    say(f"  ⎿  Voice is not available: {self.deaf}", "red")
+                    say(f"     To install it, run: {core.tools.BASE}/install.sh")
+            else:
+                self.stop_listening()
+                say("  ⎿  Voice off, the microphone is closed")
         elif name == "/mode":
             rest = line[len(name):].strip()
             if rest not in tools.MODES:
@@ -1041,10 +1087,17 @@ class App:
                     "accept edits": "⏵⏵ accept edits on (shift+tab to cycle)",
                     "plan": "⏸ plan mode on (shift+tab to cycle)"}[tools.mode]
             state = "" if self.agent.ready.is_set() else "loading model… · "
-            right = f"{state}{core.CONFIG['model']} · {100 * self.agent.tokens // core.CONFIG['context']}% context"
+            watch = monitor.current
+            measures = f"{watch.short()} · " if watch and watch.short() else ""
+            room = width - len(state) - len(self.ear()) - len(core.CONFIG["model"]) - 19
+            if room < len(left) + len(measures):
+                left = left.removeprefix("? for shortcuts · ").replace(" to cycle", "").replace(" · asks only for risky actions", "")
+            if room < len(left) + len(measures):
+                measures = ""
+            right = f"{state}{self.ear()}{measures}{core.CONFIG['model']} · {100 * self.agent.tokens // core.CONFIG['context']}% context"
             gap = " " * max(1, width - len(left) - len(right) - 4)
             return [("", "─" * width + "\n"), ("class:mode" if tools.mode != "manual" else "", "  " + left),
-                    ("", gap + right)]
+                    ("", gap + right), *[("class:warning", f"\n  ⚠ {w}"[:width]) for w in (watch.active.values() if watch else ())]]
 
         @Condition
         def wants_menu():
@@ -1070,17 +1123,44 @@ class App:
         say("  /help for commands · @ to attach a file · shift+tab to switch mode")
         console.print()
 
+    def warn(self):
+        """What the monitor noticed, once, in the conversation. The status bar shows it as long as it lasts."""
+        for text in monitor.current.announcements() if monitor.current else ():
+            say(f"⚠ {text}", "bold red")
+
+    def input(self, session, default):
+        """The next request, typed or spoken. Speaking keeps the text being typed for later."""
+        app = session.app
+
+        def act(heard):
+            request = self.sort(heard)
+
+            def leave():
+                if app.is_running and not app.is_done:
+                    draft.text = session.default_buffer.text
+                    app.erase_when_done = True
+                    app.exit(result=request)
+            if request and app.loop:
+                app.loop.call_soon_threadsafe(leave)
+        app.erase_when_done = False
+        with self.overhear(act):
+            line = session.prompt([("class:prompt", "> ")], default=default)
+        if isinstance(line, Spoken):
+            say("🎙 " + line, "")
+            return line
+        return line.strip()
+
     def loop(self, first=""):
         session = self.session()
         while True:
             if first or draft.queue:
                 line, first = first or draft.queue.pop(0), ""
-                say("> " + line, "")
+                say(("🎙 " if isinstance(line, Spoken) else "> ") + line, "")
             else:
                 try:
                     console.print(Rule(style="dim"))
                     default, draft.text = draft.text.strip("\n"), ""
-                    line = session.prompt([("class:prompt", "> ")], default=default).strip()
+                    line = self.input(session, default)
                 except KeyboardInterrupt:
                     if time.time() - self.last_interrupt < 2:
                         return
@@ -1090,21 +1170,22 @@ class App:
                 except EOFError:
                     return
             console.print()
+            self.warn()
             try:
                 if line == "?":
                     self.command("/help")
                 elif re.match(r"/[a-z]+(\s|$)", line) and not os.path.exists(line.split()[0]):
                     self.command(line)
-                elif line.startswith("!"):
+                elif line.startswith("!") and not isinstance(line, Spoken):
                     if line[1:].strip():
                         self.shell(line[1:].strip())
                 else:
-                    with typing():
-                        self.turn(*attach(line))
+                    self.answer(line) if isinstance(line, Spoken) and self.talk else self.written(line)
             except EOFError:
                 return
             except (OSError, ValueError, core.ModelError, core.http.client.HTTPException) as e:
                 say(f"  ⎿  {e or type(e).__name__}", "red")
+            self.warn()
             console.print()
 
 
@@ -1200,7 +1281,7 @@ def main():
                    help="choose a past conversation from this folder")
     p.add_argument("--add-dir", action="append", default=[], metavar="FOLDER",
                    help="another folder Luna can work in (can be repeated)")
-    p.add_argument("--voice", action="store_true", help="start in hands-free voice mode")
+    p.add_argument("--voice", action="store_true", help="turn the voice on, even if the settings turn it off")
     p.add_argument("--setup-voice", action="store_true", help="download the voice models (once)")
     p.add_argument("--setup-docs", nargs="*", metavar="LANGUAGE", help="index the offline programming documentation")
     p.add_argument("--update-docs", nargs="*", metavar="LANGUAGE", help="download the latest programming documentation")
@@ -1266,6 +1347,8 @@ def main():
     tools.show_command = lambda c: say("  " + c) if len(c) > 100 or "\n" in c else None
     tools.show_diff = lambda lines: console.print(diff_view(lines))
     app = App()
+    if core.CONFIG["monitor"] is True:
+        monitor.start()
     app.banner()
     if args.resume:
         found = app.agent.sessions()
@@ -1274,7 +1357,9 @@ def main():
         app.command("/resume")
     app.read_ahead()
     if args.voice:
-        app.command("/voice")
+        app.command("/voice on")
+    elif core.CONFIG["voice"] is True:
+        app.listen()
     app.loop(request)
     if app.agent.file:
         say("\nResume this session with: luna --continue")

@@ -94,10 +94,12 @@ Files arrive in the folder where you started Luna.
 
 ## 8. Talk out loud
 
-Type `/voice`, then say "**Luna**, what time is it?". After an answer, you have a few seconds to go on without saying her name.
+Luna listens as soon as she is open: say "**Hey Luna**, what time is it?". She answers out loud, then you have a few seconds to go on without calling her. You can also keep typing: she then answers in writing.
 
 - To interrupt her: "Luna, stop".
-- To finish: "Luna, good night", or Esc.
+- To close the microphone: "Hey Luna, good night", or `/voice`. The same command opens it again.
+
+The 🎙 at the bottom of the window shows that the microphone is open. Nothing is recorded, and nothing leaves your computer.
 
 The first time, on a Mac, let the Terminal use the microphone. Permissions are always given on the keyboard.
 
@@ -152,6 +154,10 @@ Say "Remember that I prefer short answers". She will use it next time. `/memory`
 | "error 403" on a page | This site refuses programs. Try `/browser`, or another site |
 | "macOS refuses that the terminal controls this app" | System Settings > Privacy & Security > Automation: allow it for your Terminal |
 
-## 15. What stays private
+## 15. Heat and battery
+
+Luna watches your computer by herself. If it gets too hot, if the memory is full or the battery low, a red line tells you what to do. You can also ask: "Is my computer hot?", "How much power did it use today?".
+
+## 16. What stays private
 
 Your files and conversations stay on your computer. Only the web search and the browser, if you turn them on, send something: the words you search, and what you let her type on a site. Conversations are saved, unencrypted, in the `memory` folder of Luna: protect your computer session with a password.

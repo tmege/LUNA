@@ -27,7 +27,7 @@
 
 **Luna** is a personal assistant in the style of Claude Code, for everyone. She reads your files, calculates to the cent, writes documents, runs commands, searches the web, uses a browser and talks with you. She answers in the language you use.
 
-The AI model runs on your own computer with [Ollama](https://ollama.com): no account, no subscription, and your files are not sent anywhere. Whatever can reach the internet or act on your computer is off until you turn it on, and asks before acting.
+The AI model runs on your own computer with [Ollama](https://ollama.com): no account, no subscription, and your files are not sent anywhere. Whatever can reach the internet or act on your apps is off until you turn it on. The microphone is open when she starts, and always shown: nothing is recorded, and `/voice` closes it.
 
 Independent project, not affiliated with Anthropic or NVIDIA.
 
@@ -124,7 +124,8 @@ On Windows, Luna runs inside [WSL](https://learn.microsoft.com/windows/wsl/about
 | **Web search** | Searches and reads pages, gives her sources. | off: `/web` | [Reference](docs/reference.md#web-search) |
 | **Browser** | A separate window, without your accounts, where she clicks and fills in forms. | off: `/browser` | [Reference](docs/reference.md#browser) |
 | **Actions on the Mac** | Opens apps, adds reminders and events, sets the volume, plays music. | off: `/actions` | [Reference](docs/reference.md#actions-on-the-mac) |
-| **Voice** | Say "Luna", then your request. She answers out loud. | off: `/voice` | [Reference](docs/reference.md#voice) |
+| **Voice** | Say "Hey Luna", then your request. She answers out loud. You can still type. | on: `/voice` to close the microphone | [Reference](docs/reference.md#voice) |
+| **Heat and power** | Watches the temperature, load, memory, power and battery, keeps a history, and warns you when something is too high. | on | [Reference](docs/reference.md#watching-the-computer) |
 
 Not available: full control of the screen and mouse, image creation, electronic invoicing, tax returns, connected devices.
 
@@ -152,7 +153,7 @@ Not available: full control of the screen and mouse, image creation, electronic 
 - Adds a reminder or a calendar event, reads the list of reminders; cannot change or delete any
 
 **Voice**
-- Wakes up at "Luna", understands 25 European languages, answers out loud in yours (English and French voices included)
+- Wakes up at "Hey Luna" while you can still type, understands 25 European languages, answers out loud in yours (English and French voices included)
 - Can be interrupted; nothing said around her is kept
 
 **Accounting**, computed by the program and not by the model
@@ -187,6 +188,11 @@ Not available: full control of the screen and mouse, image creation, electronic 
 - Reads, searches, writes and edits files, with a preview before each change; `/undo` and automatic backups
 - Runs commands in isolation (macOS sandbox, bubblewrap on Linux and Windows), without network or access to secrets
 - Finds and runs the project's tests after a change, then fixes failures
+
+**Watching the computer**
+- Measures heat, processor, graphics, memory, power and battery while she is open, without any command
+- Simple warning in red when it lasts: too hot, memory full, processor stuck, battery low
+- History on your computer; answers questions such as "how much did it consume this week?"
 
 **Control**
 - Four modes: `manual`, `accept edits`, `plan`, `auto`
@@ -225,6 +231,7 @@ The [user guide](docs/guide.md) goes through them step by step.
 | **A command does damage** | Commands run in isolation, without network or secrets, and only write in the working folder. |
 | **A web page manipulates the assistant** | Pages are treated as data. After reading one, she asks before any change, whatever the mode. |
 | **The browser acts in your name** | Its window has none of your accounts. Sending, ordering or deleting is asked each time. |
+| **The microphone hears everything** | Speech is transcribed on your computer and forgotten at once unless it starts with "Hey Luna". Anyone could speak, so permissions are given on the keyboard only. |
 | **Passwords** | Files that look like secrets are never read; passwords, cards and codes are never typed. |
 
 These protections reduce the risks, they do not remove them: read the [limits](docs/reference.md#limits-of-the-protection).
@@ -240,7 +247,7 @@ December 2026.
 | Debian, openSUSE, Arch, Ubuntu 22.04 (in containers) | detection and installation of the needed system packages only |
 | Windows | `install.ps1` run against a simulated Windows only. **Not yet tried on a real Windows computer** |
 
-The browser was tried on a Mac only, on practice sites and against a hostile test site. The actions on the Mac were tried with a simulated Reminders, Calendar and Music; only the volume was read for real.
+The browser was tried on a Mac only, on practice sites and against a hostile test site. The actions on the Mac were tried with a simulated Reminders, Calendar and Music; only the volume was read for real. Heat and power were measured on a Mac; the Linux version was only tried with simulated sensors.
 
 Not tried outside the Mac: the browser, the two recommended models, a graphics card, a microphone, and the AppArmor profile of recent Ubuntu. On Linux and Windows, iPhone photos (HEIC) are not read. Not supported: Macs with an Intel chip, Alpine Linux.
 
@@ -248,14 +255,14 @@ Not tried outside the Mac: the browser, the two recommended models, a graphics c
 
 | Component | What it does |
 | --- | --- |
-| [`src/`](src/) | The code: `main.py` (interface), `agent.py` (dialogue with the model), `prompt.md` (instructions of the assistant), `tools.py` (tools and protections), `data.py` (calculations), `finance.py` (accounting), `tax.py` (taxes), `export.py` (Excel, CSV, PDF), `library.py` (programming manuals), `web.py` (web search), `browser.py` (browser), `actions.py` (actions on the Mac), `verify.py` (automatic tests), `voice.py` (voice) |
+| [`src/`](src/) | The code: `main.py` (interface), `agent.py` (dialogue with the model), `prompt.md` (instructions of the assistant), `tools.py` (tools and protections), `data.py` (calculations), `finance.py` (accounting), `tax.py` (taxes), `export.py` (Excel, CSV, PDF), `library.py` (programming manuals), `web.py` (web search), `browser.py` (browser), `actions.py` (actions on the Mac), `monitor.py` (heat and power), `verify.py` (automatic tests), `voice.py` (voice) |
 | [`docs/`](docs/) | Documentation |
 | [`manuals/`](manuals/), [`assets/`](assets/) | Programming manuals with their licenses; Silero speech detector (MIT license) |
 | [`bin/luna`](bin/luna) | The `luna` command |
 | [`install.sh`](install.sh), [`install.ps1`](install.ps1) | Installation and update: macOS and Linux, Windows |
 | [`config.json`](config.json) | Default settings; yours go in `config.local.json`, which updates keep |
 
-Created on your computer and never versioned: `.venv/` (Python packages), `memory/` (notes, conversations, tax regimes), `backups/` (replaced files), `library/` and `voices/` (indexed manuals, voices).
+Created on your computer and never versioned: `.venv/` (Python packages), `memory/` (notes, conversations, tax regimes, measures of the computer), `backups/` (replaced files), `library/` and `voices/` (indexed manuals, voices).
 
 ## Documentation
 

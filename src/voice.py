@@ -4,6 +4,8 @@ Nothing is recorded: speech that does not start with the wake word is transcribe
 """
 import contextlib
 import difflib
+import fcntl
+import importlib.util
 import os
 import queue
 import re
@@ -20,6 +22,8 @@ RATE = 16000
 FRAME = 512  # 32 ms, imposed by the speech detector
 # What the recognizer writes when someone says the wake word.
 VARIANTS = {"luna": "luna louna loona lunar lula lunna lumina".split()}
+# How it writes "hey", depending on the language it believes it hears.
+HEY = "hey he eh ey hei hay hee".split()
 CALLS = {"hi", "hello", "yo", "hey", "he", "eh", "et", "ey", "ok", "okay", "dis", "dit", "di", "d", "bonjour", "salut", "bon", "allo", "ah", "oh", "a"}
 
 
@@ -38,6 +42,37 @@ def phrase(key, lang):
 
 class VoiceError(Exception):
     pass
+
+
+def installed(voices):
+    """Whether the packages and the voices are there. Checked without loading them."""
+    return all(importlib.util.find_spec(m) for m in ("onnx_asr", "piper_tts", "sounddevice")) and all((VOICES / f"{n}.onnx").exists() for n in voices.values())
+
+
+LOCK = Path(__file__).resolve().parent.parent / "memory" / "voice.lock"
+lock = None
+
+
+def alone():
+    """Only one window listens at a time: otherwise they would all answer."""
+    global lock
+    if lock is None:
+        LOCK.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        f = open(LOCK, "w")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.close()
+            return False
+        lock = f  # released by the system when Luna closes, even after a crash
+    return True
+
+
+def leave():
+    global lock
+    if lock:
+        lock.close()
+        lock = None
 
 
 # ---------- Words ----------
@@ -59,13 +94,14 @@ def is_wake(word, wake):
 
 
 def after_wake(text, wake):
-    """Request that follows the wake word, '' when it stands alone, None when it is absent."""
-    wake = "".join(plain(wake))
+    """Request that follows the wake words, '' when they stand alone, None when they are absent."""
+    *call, wake = plain(wake) or [""]  # "hey luna": the name alone is not enough
     words = list(re.finditer(r"[^\W_]+(?:['’-][^\W_]+)*", text))
     for i, m in enumerate(words[:3]):
         word = "".join(plain(m[0]))
-        glued = [word[len(c):] for c in ("hey", "he", "ey", "e", "et", "dis", "dit", "di") if word.startswith(c)]
-        if is_wake(word, wake) or any(is_wake(g, wake) for g in glued):
+        glued = [word[len(c):] for c in ("hey", "he", "ey", "e", *(() if call else ("et", "dis", "dit", "di"))) if word.startswith(c)]
+        called = not call or (i and "".join(plain(words[i - 1][0])) in (HEY if call == ["hey"] else call))
+        if (called and is_wake(word, wake)) or any(is_wake(g, wake) for g in glued):
             rest = text[m.end():].lstrip(" ,.!?;:…-")
             return rest[:1].upper() + rest[1:]
         if word not in CALLS:
@@ -326,6 +362,8 @@ class Conversation:
         if during and is_echo(heard.text, self.mouth.spoken):
             return None
         rest = after_wake(heard.text, self.wake)
+        if rest is None and (order := after_wake(heard.text, self.wake.split()[-1])) and is_order(order, STOP):
+            return order  # "Luna, stop" is enough to interrupt
         if rest is None and not during and heard.start < self.open_until:
             return heard.text
         return rest
@@ -386,4 +424,4 @@ def setup(voices):
         if not (VOICES / f"{name}.onnx").exists():
             print(f"Voice {name}…")
             subprocess.run([sys.executable, "-m", "piper_tts.download_voices", "--download-dir", str(VOICES), name], check=True)
-    print("Voice is ready. Start Luna and type /voice")
+    print("Voice is ready. Start Luna, then say her name")

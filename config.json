@@ -7,7 +7,9 @@
   "web": false,
   "browser": false,
   "actions": false,
+  "monitor": true,
+  "voice": true,
   "region": "auto",
-  "wake_word": "luna",
+  "wake_word": "hey luna",
   "voices": {"en": "en_US-ljspeech-medium", "fr": "fr_FR-siwis-medium"}
 }

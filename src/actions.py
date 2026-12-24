@@ -6,7 +6,6 @@ Safety:
 - Everything that acts asks the user (see tools.Actions). macOS also asks, once, for each app.
 """
 import datetime
-import re
 import subprocess
 from pathlib import Path
 

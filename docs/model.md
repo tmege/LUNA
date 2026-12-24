@@ -67,7 +67,10 @@ Default values are in `config.json`. To change them, create `config.local.json` 
 | `keep_alive` | `"2h"` | delay before freeing the memory; `"0"` for right away |
 | `command_network` | `false` | `true`: accepted commands can use the network |
 | `region` | `"auto"` | figures and dates in created files: `"us"`, `"uk"`, `"eu"` |
-| `wake_word` | `"luna"` | word that wakes it in voice mode |
+| `wake_word` | `"hey luna"` | words that wake it |
+| `voice` | `true` | microphone open when Luna starts |
+| `monitor` | `true` | measures the heat, load and power of the computer |
+| `browser`, `actions` | `false` | separate browser, actions on the Mac |
 | `voices` | English and French | voice for each language |
 
 `/think` changes this setting for the current session.

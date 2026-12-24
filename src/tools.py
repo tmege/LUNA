@@ -27,6 +27,7 @@ import data
 import export
 import finance
 import library
+import monitor
 import tax
 import web as internet
 
@@ -711,7 +712,7 @@ def show_diff(lines):
 
 # ---------- Web ----------
 
-OWN = ("Web", "Browser", "Docs", "Remember")  # tools that read nothing from the computer
+OWN = ("Web", "Browser", "Docs", "Remember", "Health")  # tools that read nothing from the computer
 DONE = "Done. "  # start of the result of an action that read nothing
 
 
@@ -840,6 +841,12 @@ def Actions(action, title="", when="", minutes=60, value="", notes="", place="",
         raise Refusal(str(e))
     # What was read from an app is personal: it closes the web for this conversation (see private).
     return result if action == "list_reminders" or (action == "music" and value == "playing") else DONE + result
+
+
+def Health(days=1):
+    if not monitor.current:
+        raise Refusal("The computer is only measured in an open conversation, unless the user turned it off in config.local.json.")
+    return monitor.current.report(days)
 
 
 def Docs(query="", language="", page="", offset=0):
@@ -1092,6 +1099,9 @@ TOOLS = [
          action={"type": "string", "enum": mac.NAMES}, title="Reminder, event or song", when="2026-12-31 15:00, or 2026-12-31 for a whole day",
          minutes={"type": "integer", "description": "Length of the event, default 60"}, value="See above", notes="Only details that the user gave and that are not in the title", place="Event: optional",
          into="Name of the list or calendar, only if the user names one"),
+    tool(Health, "Heat, processor, graphics, memory, power and battery of this computer: now, and the history of past days. Measured by itself while Luna is open. "
+         "For questions such as: is my computer hot, what does it consume.", [],
+         days={"type": "integer", "description": "Days of history, today included. Default 1"}),
     tool(Remember, "Saves one line: a lasting preference or decision the user just expressed. "
          "Not for plain questions, nor to describe the current request. Never a secret.", ["note"], note="The note"),
 ]

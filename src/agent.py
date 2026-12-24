@@ -19,7 +19,7 @@ HOST, PORT = "127.0.0.1", 11434
 MAX_STEPS = 25
 SESSIONS = tools.BASE / "memory" / "sessions"
 CONFIG = {"model": "qwen3.8:27b", "context": 32768, "think": False, "keep_alive": "2h",
-          "command_network": False, "web": False, "browser": False, "actions": False, "region": "auto", "wake_word": "luna", 
+          "command_network": False, "web": False, "browser": False, "actions": False, "monitor": True, "voice": True, "region": "auto", "wake_word": "hey luna", 
           # Spoken answers use the voice of their language, the first one when there is none.
           "voices": {"en": "en_US-ljspeech-medium", "fr": "fr_FR-siwis-medium"}}
 # Values recommended by Qwen, with and without thinking (see docs/model.md).
@@ -37,7 +37,8 @@ ABILITIES = """
 - Search, create and modify text files; run {shell} commands, so code too (Python, tests…), once the user agrees.
 - Checks: after a code change, the project's tests are run automatically (`/verify`) and you receive the errors. The user can undo your last change with `/undo`.
 {docs}
-- Talk: with `/voice`, the user calls you "Luna" and you answer out loud.
+- Watch the computer by yourself while you are open: heat, load, memory, power, battery (Health tool), with a history and a warning when something is too high.
+- Talk: the user says "Hey Luna" and you answer out loud. The microphone is open by default; `/voice` turns it off or on.
 - Deeper thinking (`/think`), plan mode (shift+tab), conversation summary (`/compact`), instructions per folder (LUNA.md file, `/init`).
 {more}
 {web}

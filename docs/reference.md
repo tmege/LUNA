@@ -14,6 +14,7 @@ Every command, setting and limit. To begin, read the [user guide](guide.md) inst
 - [Web search](#web-search)
 - [Browser](#browser)
 - [Actions on the Mac](#actions-on-the-mac)
+- [Watching the computer](#watching-the-computer)
 - [Automatic checks](#automatic-checks)
 - [Limits of the protection](#limits-of-the-protection)
 
@@ -43,6 +44,7 @@ Every command, setting and limit. To begin, read the [user guide](guide.md) inst
 | `/web` | turn web search on or off (`/web on` and `/web off` also work) |
 | `/browser` | give Luna a separate browser window, or take it back (`on`, `off`) |
 | `/actions` | let Luna act on this Mac, or not (`on`, `off`) |
+| `/voice` | close or open the microphone |
 | `/verify` | automatic tests: `on`, `off`, or the command to use for this folder |
 | `/init` | create a `LUNA.md`, instructions for this folder |
 | `/exit` | quit |
@@ -75,11 +77,15 @@ Start her in a specific folder: from your home folder, she would have access to 
 
 ## Voice
 
-The voice is installed with the rest (about 800 MB). Type `/voice` in a conversation, or run `luna --voice`:
+The voice is installed with the rest (about 800 MB) and **the microphone is open as soon as Luna starts**. The status bar always says so (🎙). You can still type: a spoken request is answered out loud, a typed one in writing.
 
-- "**Luna**, what time is it?" in one go, or "Luna", a sound, then your request.
-- After an answer, you have 7 seconds to go on without saying her name again.
-- "**Luna, stop**" interrupts her. "Luna, good night" or Esc leaves voice mode and closes the microphone.
+- "**Hey Luna**, what time is it?" in one go, or "Hey Luna", a sound, then your request. "Luna" alone does not wake her.
+- After a spoken answer, you have 7 seconds to go on without calling her again.
+- "**Luna, stop**" interrupts her, and so does Esc.
+- "Hey Luna, good night" or `/voice` closes the microphone; `/voice` opens it again.
+- What you were typing is kept when you speak. If you call her while she works on a typed request, yours waits for its turn.
+
+**To keep the microphone closed**: add `"voice": false` to `config.local.json`. `/voice` or `luna --voice` then opens it when you want. If several Luna windows are open, only the first one listens.
 
 The first time, macOS asks to let your terminal use the microphone. On Windows, sound goes through WSLg, included in recent versions of WSL.
 
@@ -91,11 +97,11 @@ The first time, macOS asks to let your terminal use the microphone. On Windows, 
 
 The spoken language is detected among English, French, Spanish, German, Italian and Portuguese. Voice commands such as "stop" exist in English and French.
 
-**Privacy.** While voice mode is on, everything said near the microphone is transcribed on your computer, to look for "Luna". The rest is forgotten at once: no sound and no text is saved. Requests made to Luna are kept with the conversation, like a typed message.
+**Privacy.** While the microphone is open, everything said near it is transcribed on your computer, to look for "Hey Luna". The rest is forgotten at once: no sound and no text is saved. Requests made to Luna are kept with the conversation, like a typed message.
 
-**Safety.** Luna does not recognize who is talking. Voice mode therefore goes back to `manual`, and permissions are given on the keyboard. She can still read the files of the working folder out loud.
+**Safety.** Luna does not recognize who is talking. A spoken request is therefore always treated in `manual` mode (or `plan`), and permissions are given on the keyboard. She can still read the files of the working folder out loud.
 
-**Limits.** A sentence that starts with "Luna" wakes her, even if you are talking about someone else. With the speakers of the computer, interrupting her while she talks is less reliable than with headphones. `wake_word` in `config.local.json` changes the word.
+**Limits.** In French, "Et Luna…" at the start of a sentence does not wake her, but words close to "Hey Luna" can. With the speakers of the computer, interrupting her while she talks is less reliable than with headphones. `wake_word` in `config.local.json` changes the words.
 
 Built with [onnx-asr](https://github.com/istupakov/onnx-asr) and Parakeet v3 (listening), Silero (speech detection) and [Piper](https://github.com/OHF-Voice/piper1-gpl) (speaking).
 
@@ -198,6 +204,24 @@ Off at start, and on a Mac only. Type `/actions` in a conversation, or run `luna
 - She cannot read the calendar, nor change or delete a reminder or an event.
 - Each action is a fixed script of Luna: what the model writes is only passed as text, never run.
 - macOS asks once per app whether the terminal may control it. To change your answer: System Settings > Privacy & Security > Automation.
+
+## Watching the computer
+
+While Luna is open, she measures the computer by herself every 10 seconds: heat of the chip, processor, graphics, memory, power, battery. The status bar shows the temperature and the power when there is room. Ask her: "Is my computer hot?", "How much did it consume this week?".
+
+A warning appears in red, and disappears when the problem is over:
+
+| Warning | When |
+|---|---|
+| very hot | the chip reaches 100°C, or macOS itself reports a serious heat |
+| memory almost full | macOS reports a critical level; on Linux, 96% used |
+| processor at its maximum | 92% or more |
+| battery low | 15% or less, unplugged |
+
+- Except for the battery, a problem must last about 30 seconds. A graphics card at 100% is normal while Luna writes: it gives no warning.
+- **History**: one line a minute in `memory/monitor/`, one CSV file a month, which Excel can open. It stays on your computer and is never erased: delete it when you like. Nothing is measured while Luna is closed.
+- **Not measured everywhere**: the power needs a battery (laptops; on Linux, only when unplugged). On Windows, the temperature of the processor is not available. Graphics cards other than those of Apple and NVIDIA are not read. The power is the one of the whole computer, not of Luna alone.
+- **To turn it off**: add `"monitor": false` to `config.local.json`.
 
 ## Automatic checks
 
