@@ -19,7 +19,7 @@ HOST, PORT = "127.0.0.1", 11434
 MAX_STEPS = 25
 SESSIONS = tools.BASE / "memory" / "sessions"
 CONFIG = {"model": "qwen3.8:27b", "context": 32768, "think": False, "keep_alive": "2h",
-          "command_network": False, "web": False, "browser": False, "actions": False, "monitor": True, "voice": True, "region": "auto", "wake_word": "hey luna", 
+          "command_network": False, "web": False, "browser": False, "actions": False, "monitor": True, "alerts": True, "voice": True, "region": "auto", "wake_word": "hey luna", 
           # Spoken answers use the voice of their language, the first one when there is none.
           "voices": {"en": "en_US-ljspeech-medium", "fr": "fr_FR-siwis-medium"}}
 # Values recommended by Qwen, with and without thinking (see docs/model.md).
@@ -103,6 +103,16 @@ def load_config():
     tools.browser = CONFIG["browser"] is True
     tools.actions = CONFIG["actions"] is True and tools.MAC
     export.REGION = CONFIG["region"] if CONFIG["region"] in export.DATES else None
+
+
+def remember(key, value):
+    """Keeps a choice for the next sessions, without touching the other settings of config.local.json."""
+    CONFIG[key] = value
+    path = tools.BASE / "config.local.json"
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({**saved, key: value}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def get(path, timeout=5):

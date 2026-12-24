@@ -191,7 +191,7 @@ Not available: full control of the screen and mouse, image creation, electronic 
 
 **Watching the computer**
 - Measures heat, processor, graphics, memory, power and battery while she is open, without any command
-- Simple warning in red when it lasts: too hot, memory full, processor stuck, battery low
+- Simple warning in red when it lasts: too hot, memory full, processor stuck, battery low; `/alerts` hides them
 - History on your computer; answers questions such as "how much did it consume this week?"
 
 **Control**

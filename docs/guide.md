@@ -156,7 +156,7 @@ Say "Remember that I prefer short answers". She will use it next time. `/memory`
 
 ## 15. Heat and battery
 
-Luna watches your computer by herself. If it gets too hot, if the memory is full or the battery low, a red line tells you what to do. You can also ask: "Is my computer hot?", "How much power did it use today?".
+Luna watches your computer by herself. If it gets too hot, if the memory is full or the battery low, a red line tells you what to do. You can also ask: "Is my computer hot?", "How much power did it use today?". To hide the warnings, or show them again: `/alerts`.
 
 ## 16. What stays private
 

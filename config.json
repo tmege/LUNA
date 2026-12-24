@@ -8,6 +8,7 @@
   "browser": false,
   "actions": false,
   "monitor": true,
+  "alerts": true,
   "voice": true,
   "region": "auto",
   "wake_word": "hey luna",

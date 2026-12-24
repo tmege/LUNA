@@ -60,6 +60,7 @@ COMMANDS = {
     "/help": "Show commands and shortcuts",
     "/add-dir": "Let Luna work in another folder too: /add-dir <folder>",
     "/actions": "Let Luna act on this Mac: apps, reminders, calendar, volume, music (on or off)",
+    "/alerts": "Show or hide the warnings about heat, memory, processor and battery",
     "/browser": "Give Luna a separate browser window: click, fill in forms (on or off)",
     "/clear": "Start a new conversation",
     "/compact": "Summarize the conversation to free up context",
@@ -950,6 +951,11 @@ class App:
             else:
                 say("  ⎿  Web search is now ON: your searches are sent to DuckDuckGo. Conversations that contain files stay closed to the web."
                     if tools.web else "  ⎿  Web search is now off")
+        elif name == "/alerts":
+            rest = line[len(name):].strip().lower()
+            core.remember("alerts", rest == "on" if rest in ("on", "off") else not core.CONFIG["alerts"])
+            say("  ⎿  Warnings are now shown" if core.CONFIG["alerts"] else
+                "  ⎿  Warnings are now hidden, also next time. Measures go on: ask Luna, or type /alerts to show them again")
         elif name in ("/browser", "/actions"):
             what, rest = name[1:], line[len(name):].strip().lower()
             on = rest == "on" if rest in ("on", "off") else not getattr(tools, what)
@@ -1097,7 +1103,7 @@ class App:
             right = f"{state}{self.ear()}{measures}{core.CONFIG['model']} · {100 * self.agent.tokens // core.CONFIG['context']}% context"
             gap = " " * max(1, width - len(left) - len(right) - 4)
             return [("", "─" * width + "\n"), ("class:mode" if tools.mode != "manual" else "", "  " + left),
-                    ("", gap + right), *[("class:warning", f"\n  ⚠ {w}"[:width]) for w in (watch.active.values() if watch else ())]]
+                    ("", gap + right), *[("class:warning", f"\n  ⚠ {w}"[:width]) for w in (watch.active.values() if watch and core.CONFIG["alerts"] else ())]]
 
         @Condition
         def wants_menu():
@@ -1126,7 +1132,8 @@ class App:
     def warn(self):
         """What the monitor noticed, once, in the conversation. The status bar shows it as long as it lasts."""
         for text in monitor.current.announcements() if monitor.current else ():
-            say(f"⚠ {text}", "bold red")
+            if core.CONFIG["alerts"]:
+                say(f"⚠ {text}", "bold red")
 
     def input(self, session, default):
         """The next request, typed or spoken. Speaking keeps the text being typed for later."""

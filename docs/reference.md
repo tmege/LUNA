@@ -44,6 +44,7 @@ Every command, setting and limit. To begin, read the [user guide](guide.md) inst
 | `/web` | turn web search on or off (`/web on` and `/web off` also work) |
 | `/browser` | give Luna a separate browser window, or take it back (`on`, `off`) |
 | `/actions` | let Luna act on this Mac, or not (`on`, `off`) |
+| `/alerts` | hide or show the warnings about heat, memory, processor and battery; kept for the next sessions |
 | `/voice` | close or open the microphone |
 | `/verify` | automatic tests: `on`, `off`, or the command to use for this folder |
 | `/init` | create a `LUNA.md`, instructions for this folder |
@@ -221,7 +222,8 @@ A warning appears in red, and disappears when the problem is over:
 - Except for the battery, a problem must last about 30 seconds. A graphics card at 100% is normal while Luna writes: it gives no warning.
 - **History**: one line a minute in `memory/monitor/`, one CSV file a month, which Excel can open. It stays on your computer and is never erased: delete it when you like. Nothing is measured while Luna is closed.
 - **Not measured everywhere**: the power needs a battery (laptops; on Linux, only when unplugged). On Windows, the temperature of the processor is not available. Graphics cards other than those of Apple and NVIDIA are not read. The power is the one of the whole computer, not of Luna alone.
-- **To turn it off**: add `"monitor": false` to `config.local.json`.
+- **To hide the warnings**: type `/alerts`; the same command shows them again. The choice is kept, and the measures go on.
+- **To stop measuring**: add `"monitor": false` to `config.local.json`.
 
 ## Automatic checks
 

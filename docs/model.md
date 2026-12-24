@@ -70,6 +70,7 @@ Default values are in `config.json`. To change them, create `config.local.json` 
 | `wake_word` | `"hey luna"` | words that wake it |
 | `voice` | `true` | microphone open when Luna starts |
 | `monitor` | `true` | measures the heat, load and power of the computer |
+| `alerts` | `true` | shows the warnings of these measures; changed by `/alerts` |
 | `browser`, `actions` | `false` | separate browser, actions on the Mac |
 | `voices` | English and French | voice for each language |
 
