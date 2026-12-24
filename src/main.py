@@ -49,39 +49,25 @@ from tools import clean
 
 ACCENT = "#8b5cf6"
 BANNER = r"""
-      _,.--"/
-    ,/ /  ,'   ·   __         __  __     __   __     ______
-   / /   /   ✦    /\ \       /\ \/\ \   /\ "-.\ \   /\  __ \
-  | |   |         \ \ \____  \ \ \_\ \  \ \ \-.  \  \ \  __ \
-   \ \   \    ·    \ \_____\  \ \_____\  \ \_\\"\_\  \ \_\ \_\
-    `\ \_ `-..__,   \/_____/   \/_____/   \/_/ \/_/   \/_/\/_/
-      `-.\___.-'""".strip("\n")
-LETTERS = (18, 29, 40, 52)  # where each letter of the name begins, to shade its left side
+  ⢀⣤⣶⡿⠛⠉     ⠂
+ ⣴⣿⣿⡟⠁     ✦    ⣿       ⣿      ⣿  ⣿⣧⡀    ⣿     ⣰⣿⣆
+⣼⣿⣿⣿⠃           ⣿       ⣿      ⣿  ⣿⠈⢷⣄   ⣿    ⢠⡿ ⢿⡄
+⣿⣿⣿⣿⡆    ⠂      ⣿       ⣿      ⣿  ⣿  ⠻⣦  ⣿   ⢀⣿⠁ ⠈⣿⡀
+⢻⣿⣿⣿⣿⣄          ⣿       ⢿⡄    ⢠⡿  ⣿   ⠙⢷⡀⣿   ⣾⠃   ⠘⣷
+ ⠻⣿⣿⣿⣿⣷⣦⣤⣀⣀⣤⠔   ⣿⣤⣤⣤⣤⣤  ⠈⠻⢶⣤⣤⡶⠟⠁  ⣿    ⠈⢻⣿  ⣼⠏  ⠶  ⠹⣧
+  ⠈⠛⠿⣿⣿⣿⣿⠿⠛⠁""".strip("\n")
 
 
 def logo(width):
-    """The moon and the name, both in relief: bright in front, dark on the sides. One line in a narrow window."""
+    """The moon and the name, from moonlight to violet. One line in a narrow window."""
     lines = BANNER.split("\n")
     if width <= (wide := max(map(len, lines))):
         return Text("  ☾ LUNA", f"bold {ACCENT}")
-
-    def between(light, dark, part):
-        return "#" + "".join(f"{round(a + (b - a) * part):02x}" for a, b in zip(light, dark))
-    out = Text(no_wrap=True)
+    light, dark, out = (221, 214, 254), (124, 58, 237), Text(no_wrap=True)
     for y, line in enumerate(lines):
         for x, c in enumerate(line):
             part = min(1, (x / wide + y / len(lines)) / 1.6)
-            if x < LETTERS[0]:
-                side = y == 6 or (y and not line[:x].strip())
-            else:
-                side = y == 5 or x - max(0, y - 3) in LETTERS or (x, y) == (LETTERS[1] + 4, 2)
-            if c in "✦·":
-                style = "#fde68a"
-            elif side:
-                style = between((124, 58, 237), (91, 33, 182), part)
-            else:
-                style = "bold " + between((221, 214, 254), (167, 139, 250), part)
-            out.append(c, style)
+            out.append(c, "#fde68a" if c in "✦⠂" else "#" + "".join(f"{round(a + (b - a) * part):02x}" for a, b in zip(light, dark)))
         out.append("\n" if y < len(lines) - 1 else "")
     return out
 
