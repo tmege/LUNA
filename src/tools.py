@@ -454,6 +454,9 @@ def Data(paths=(), sql="", sheet="", save_to=""):
         raise Refusal(str(e))
     if files and not sql.strip():
         result += "\nNOTE to apply rates, taxes, charges or a conversion to each line, use Tax with path: its totals match the printed lines to the cent."
+    asked = next((m.get("content", "") for m in reversed(history()) if m.get("role") == "user"), "")
+    if not files and re.search(r"amorti|depreciat|dégressi|degressi", asked, re.I):
+        result += "\nNOTE the rules of depreciation (first year in proportion, switch to linear, last year) are in Accounting, operation depreciation, method linear or declining: use it instead of this calculation."
     if save_to:
         names, rows = data.results[data.last]
         content = export.to_csv(names, rows) if target.suffix.lower() == ".csv" else export.to_xlsx([("Result", names, rows)])
@@ -470,6 +473,15 @@ def Accounting(operation, paths=(), save_to="", language="en", **values):
     target = resolve(save_to, writing=True) if save_to else None
     if target and (target.suffix.lower() != ".xlsx" or target in files):
         raise Refusal("save_to must be a new .xlsx file.")
+    if operation == "late_fee" and values.get("rate") not in (None, ""):
+        heard = [m.get("content", "") for m in history() if m.get("role") in ("user", "tool")]
+        try:
+            made_up = heard and foreign_numbers(f"rate = {float(values['rate']):.2f}", heard)
+        except (TypeError, ValueError):
+            made_up = False
+        if made_up:
+            raise Refusal(f"The rate {values['rate']} was given neither by the user nor by a file. Call late_fee again WITHOUT rate, with end = the payment date: "
+                          "the official rate of that half-year is used, or you are told to ask for it.")
     finance.lang = "fr" if str(language).lower().startswith("fr") else "en"
     try:
         tables, notes = finance.run(operation, files, **values)
@@ -1079,7 +1091,7 @@ TOOLS = [
          "(account), income_statement (revenue, SIG, EBE, net result), monthly (revenue, costs and result by month), balance_sheet, ratios (working capital, payment times, margins), statements (all of these in one file), vat (by month), aged_customers, "
          "aged_suppliers (unpaid invoices and their age at end). reconcile (paths: journal or invoices, then bank statement or "
          "payments). Without files: loan (amount, rate, years or months, insurance), depreciation (amount, years, start = date of "
-         "use, method, end = closing date if not December), investment (flows, rate: NPV, IRR), late_fee (amount, days; rate ONLY if the user gave it), break_even (amount = fixed costs, "
+         "use, method, end = closing date if not December), investment (flows, rate: NPV, IRR), late_fee (amount, days, end = payment date; rate ONLY if the user gave it), break_even (amount = fixed costs, "
          "rate = variable costs in % of revenue), savings (amount, rate, years, monthly).", ["operation"],
          operation={"type": "string", "enum": finance.OPERATIONS}, paths={"type": "array", "items": {"type": "string"}},
          start="First date, 2026-01-01", end="Last date, 2026-12-31", account="Account or prefix: 512",
