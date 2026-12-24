@@ -172,15 +172,18 @@ def any_case(pattern):
     return "".join(out)
 
 
-# Programs and settings that commands need, in the home folder.
-TOOLCHAINS = [".local", ".cargo", ".rustup", ".nvm", ".npm", ".pyenv", ".rbenv", ".bun", ".deno", ".volta", ".asdf",
-              ".cache", ".gitconfig", ".config/git", "go", "Library/Caches", "Library/pnpm"]
-CACHES = [".npm", ".cache", ".cargo/registry", "Library/Caches"]
-if not MAC:  # on Linux, .local/share and .cache also hold the data of the user's applications
-    shared = [".cache/" + n for n in ("pip", "uv", "go-build", "yarn", "pnpm", "ms-playwright", "node", "pytest")]
-    TOOLCHAINS = [t for t in TOOLCHAINS if t not in (".local", ".cache") and not t.startswith("Library")] + [
-        ".local/bin", ".local/lib", ".local/share/uv", ".local/share/pnpm", ".local/share/mise", *shared]
-    CACHES = [".npm", ".cargo/registry", *shared]
+# Programs and settings that commands need, in the home folder. Caches are listed one by one: the others belong to the user's applications.
+WRITTEN = ["pip", "go-build", "yarn", "Yarn", "pnpm", "node", "node-gyp", "typescript", "pytest", "deno", "org.swift.swiftpm", "clang"]
+# Read only: programs and packages that are later run outside the isolation, by Luna herself for some of them.
+ONLY_READ = ["uv", "ms-playwright", "puppeteer", "Cypress", "electron", "pre-commit"]
+PLACES = [".cache", "Library/Caches"] if MAC else [".cache"]
+CACHES = [".npm", ".cargo/registry", *(f"{p}/{n}" for p in PLACES for n in WRITTEN)]
+TOOLCHAINS = [".cargo", ".rustup", ".nvm", ".npm", ".pyenv", ".rbenv", ".bun", ".deno", ".volta", ".asdf", ".gitconfig", ".config/git", "go",
+              *(f"{p}/{n}" for p in PLACES for n in [*WRITTEN, *ONLY_READ]),
+              # On Linux, .local/share also holds the data of the user's applications.
+              *([".local", "Library/pnpm"] if MAC else [".local/bin", ".local/lib", ".local/share/uv", ".local/share/pnpm", ".local/share/mise"])]
+# Git runs what these files say at the next commit or status, outside the isolation.
+GIT_RUNS = r"/\.git/((modules|worktrees)/.*/)?(hooks(/.*)?|config|config\.worktree)$|/\.git$"
 
 
 def sandbox_profile(read=(), write=()):
@@ -195,7 +198,8 @@ def sandbox_profile(read=(), write=()):
              f"(allow file-read-data {paths([HOME / t for t in TOOLCHAINS] + repo)})",
              f'(allow file-write* {paths([HOME / c for c in CACHES] + ["/private/tmp", "/private/var/folders", "/dev"])})',
              f"(allow file-read-data {paths([*write, *readable, *read])})",
-             f"(allow file-write* {paths(write)})"]
+             f"(allow file-write* {paths(write)})",
+             *(f'(deny file-write* (regex #"{any_case(r)}"))' for r in GIT_RUNS.split("|/"))]
     lines += [f'(deny file-read* file-read-data file-write* (regex #"{any_case(s)}"))' for s in SECRETS]
     # Installed packages have harmless files with such names: Python's secrets.py, certificates…
     installed = paths([*write, *(HOME / t for t in TOOLCHAINS), "/opt/homebrew", "/usr", "/Library", "/Applications"])
@@ -208,6 +212,12 @@ def sandbox_profile(read=(), write=()):
     lines.append('(deny appleevent-send) (deny lsopen)')
     lines.append('(deny mach-lookup (global-name "com.apple.pasteboard.1") (global-name "com.apple.SecurityServer")'
                  ' (global-name "com.apple.securityd.xpc"))')
+    # Nor see the screen, hear the microphone or use the camera, which the terminal may be allowed to do.
+    lines.append('(deny process-exec (literal "/usr/sbin/screencapture")) (deny device-microphone) (deny device-camera)')
+    lines.append('(deny mach-lookup (global-name "com.apple.windowserver.active") (global-name "com.apple.windowserver")'
+                 ' (global-name "com.apple.replayd") (global-name "com.apple.replaykit.sharingsession")'
+                 ' (global-name "com.apple.screencapture.interactive") (global-name "com.apple.audio.audiohald")'
+                 ' (global-name "com.apple.audio.coreaudiod") (global-name "com.apple.cmio.registerassistantservice"))')
     lines.append('(deny signal) (allow signal (target same-sandbox))')
     if not command_network:
         lines.append("(deny network*)")
@@ -229,6 +239,14 @@ def secrets_in(folder, deep=True):
         dirs[:] = [] if not deep and base != str(folder) else [d for d in dirs if d not in hidden and d not in ("node_modules", "site-packages", ".git")
                                                               and not os.path.islink(os.path.join(base, d))]
     return found
+
+
+def repositories(folder):
+    """The .git folders inside a folder."""
+    for base, dirs, _ in os.walk(folder):
+        if ".git" in dirs and not os.path.islink(os.path.join(base, ".git")):
+            yield Path(base).resolve() / ".git"
+        dirs[:] = [d for d in dirs if d not in SKIPPED_DIRS]
 
 
 def bubblewrap(read=(), write=()):
@@ -259,6 +277,12 @@ def bubblewrap(read=(), write=()):
                     out += ["--tmpfs", s]
                 elif os.path.isfile(s) and not os.path.islink(s):
                     out += ["--ro-bind", "/dev/null", s]
+    for p in write:
+        for git in repositories(p):
+            for name in ("hooks", "config"):
+                if name == "hooks" or (git / name).exists():
+                    (git / name).mkdir(exist_ok=True) if name == "hooks" else None
+                    out += ["--ro-bind", str(git / name), str(git / name)]
     for p in dict.fromkeys(map(os.path.realpath, ["/home", "/root", "/mnt", "/media", HOME])):  # a file written there would silently vanish
         if os.path.isdir(p) and Path(p) not in [w.resolve() for w in write]:
             out += ["--remount-ro", p]
@@ -716,16 +740,28 @@ OWN = ("Web", "Browser", "Docs", "Remember", "Health")  # tools that read nothin
 DONE = "Done. "  # start of the result of an action that read nothing
 
 
+HELD_FILES = "[Older messages were removed. They contained files or results from this computer.]"
+HELD_PAGES = "[Older messages were removed. They contained web pages.]"
+
+
 def private(messages):
     """The conversation contains files, folders or command outputs."""
     return any((m.get("role") == "tool" and m.get("tool_name") not in OWN
                 and not (m.get("tool_name") == "Actions" and m.get("content", "").startswith((DONE, "ERROR")))) or (m.get("role") == "user" and re.match(
         r"I ran: |Summary of our conversation", m.get("content", ""))) or "[Content already attached" in m.get("content", "")
-        for m in messages)
+        or HELD_FILES in m.get("content", "") for m in messages)
 
 
 def browsed(messages):
-    return any(m.get("tool_name") in ("Web", "Browser") for m in messages)
+    return any(m.get("tool_name") in ("Web", "Browser") or HELD_PAGES in m.get("content", "") for m in messages)
+
+
+def shortened(messages, before, first):
+    """After old messages were removed, keeps the memory of what they held: the protections above depend on it.
+    before: (private, browsed) before the removal. first: position of the first message that remains."""
+    for held, now, note in zip(before, (private(messages), browsed(messages)), (HELD_FILES, HELD_PAGES)):
+        if held and not now:
+            messages[first]["content"] += f"\n\n{note}"
 
 
 def trusted():
@@ -811,7 +847,7 @@ def allow_browser(action, facts, text, enter):
     if facts["host"] in approved_sites and not careful:
         return
     name = facts["label"] or facts["type"] or facts["tag"].lower()
-    lines = [f"Site: {facts['host']}", f"Click: {name}" if action == "click" else f"Type: {text}\nIn: {name}" + ("\nThen press Enter" if enter else "")]
+    lines = [f"Site: {facts['host']}", f"Click: {name}" if action == "click" else "Type: " + text.replace("\n", " ⏎ ") + f"\nIn: {name}" + ("\nThen press Enter" if enter else "")]
     if facts["filled"] and (facts["submits"] or enter):
         lines.append("Form:\n" + "\n".join(f"  {clean(l)}" for l in facts["filled"]))
     if confirm("text", "Browser", "\n".join(lines), "Do you want Luna to do this?",
@@ -940,7 +976,8 @@ def Bash(command):
     code, out = sandboxed(command, read=outside)
     if code and re.search("operation not permitted|permission denied|read-only file system", out, re.I):
         out = out[:MAX_OUTPUT - 500] + ("\nNOTE: commands can only write in the working folder, and have no access to "
-                                        "secrets or network. To write elsewhere, the user can type /add-dir <folder>.")
+                                        "secrets or network. To write elsewhere, the user can type /add-dir <folder>. Creating a Git repository or changing "
+                                        "its settings or hooks: the user does it with !git init, !git config…")
     return f"Exit code {code}\n{out}"
 
 
@@ -985,6 +1022,7 @@ def allow_command(command, folder, title, question):
 def sandboxed(command, folder=None, timeout=120, read=(), write=()):
     env = {k: v for k, v in os.environ.items()
            if not re.search(r"KEY|TOKEN|SECRET|PASS|CREDENTIAL|AUTH|WSL_INTEROP|DBUS|_SOCK$", k, re.I)}
+    env["UV_CACHE_DIR"] = os.path.join(tempfile.gettempdir(), "luna-uv") if MAC else "/tmp/luna-uv"  # the real one is read only
     code, out = run(sandbox(command, read, write, folder), env, timeout, folder, visible=True)
     if not MAC and code and out.startswith("bwrap: "):
         raise Refusal(f"Commands are disabled: the isolation does not work on this system ({out.strip()[:200]}). The user can run install.sh again to repair it.")

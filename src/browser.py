@@ -116,7 +116,7 @@ DETAILS = r"""e => {
   const tidy = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   const form = e.form || e.closest('form'), t = e.tagName, type = (e.type || '').toLowerCase();
   const label = tidy([e.getAttribute('aria-label'), e.labels && e.labels[0]?.innerText, t === 'INPUT' && ['submit', 'button'].includes(type) ? e.value : '',
-                      ['INPUT', 'SELECT', 'TEXTAREA'].includes(t) ? '' : e.innerText, e.placeholder, e.title].filter(Boolean)[0]);
+                      ['INPUT', 'SELECT', 'TEXTAREA'].includes(t) ? '' : e.innerText, e.placeholder, e.title, e.alt, e.querySelector('img[alt]')?.alt].filter(Boolean)[0]);
   const secret = i => i.type === 'password' || /^cc-|password|one-time/.test(i.autocomplete || '');
   return {
     tag: t, type, label, here: e.isConnected, editable: e.isContentEditable || t === 'TEXTAREA' || t === 'INPUT',
@@ -302,6 +302,9 @@ class Window:
         page = self.pages.pages[-1] if self.pages.pages else self.pages.new_page()
         page.goto(url, wait_until="domcontentloaded")
         self.settle()
+        for other in self.pages.pages:  # advertising windows, opened by the page and not by a click
+            if other != page:
+                other.close()
         return self.read()
 
     def back(self):

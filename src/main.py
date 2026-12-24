@@ -1018,8 +1018,10 @@ class App:
                 return say(f"  ⎿  Model error: {e}", "red")
             if not msg["content"].strip():
                 return say("  ⎿  No summary produced: conversation left unchanged", "red")
+            before = tools.private(ag.messages), tools.browsed(ag.messages)
             ag.messages[core.HEAD:] = [{"role": "user", "content": "Summary of our conversation so far:\n" + msg["content"]},
                                {"role": "assistant", "content": "Understood, let's continue."}]
+            tools.shortened(ag.messages, before, core.HEAD)
             ag.tokens = ag.size() // 3
             self.save()
             say("  ⎿  Conversation compacted")
@@ -1326,7 +1328,8 @@ def main():
     request = " ".join(args.prompt)
     if has_piped_input(bool(request)):
         piped = sys.stdin.read().strip()
-        request = f"{request}\n\n{piped}".strip() if piped else request
+        if piped:  # next to a question, it is a content like an attached file: it closes the web
+            request = f"{request}\n\n[Content already attached: standard input]\n{piped}" if request else piped
     interactive = sys.stdin.isatty() and sys.stdout.isatty() and not args.print
     if not interactive and not request:
         sys.exit("luna: no question given.")

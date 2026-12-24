@@ -338,6 +338,7 @@ class Agent:
         if self.size() <= budget * 0.7:
             return False
         target = budget * 0.4
+        before = tools.private(self.messages), tools.browsed(self.messages)
 
         def shorten(messages):
             for m in messages:
@@ -353,6 +354,7 @@ class Agent:
             del self.messages[turns[0]:turns[1]]
         if self.size() > target:
             shorten(self.messages[HEAD:-1])
+        tools.shortened(self.messages, before, HEAD)
         return True
 
     def close_turn(self):
