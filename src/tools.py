@@ -457,6 +457,8 @@ def Data(paths=(), sql="", sheet="", save_to=""):
     asked = next((m.get("content", "") for m in reversed(history()) if m.get("role") == "user"), "")
     if not files and re.search(r"amorti|depreciat|dégressi|degressi", asked, re.I):
         result += "\nNOTE the rules of depreciation (first year in proportion, switch to linear, last year) are in Accounting, operation depreciation, method linear or declining: use it instead of this calculation."
+    if not files and re.search(r"retard|pénalité|recouvrement|overdue|late (?:fee|pay)|paid late", asked, re.I):
+        result += "\nNOTE for a late payment, call Accounting, operation late_fee (amount, days, end = payment date), WITHOUT rate if the user gave none: it knows the official French rate between businesses, or says that it must be asked."
     if save_to:
         names, rows = data.results[data.last]
         content = export.to_csv(names, rows) if target.suffix.lower() == ".csv" else export.to_xlsx([("Result", names, rows)])
@@ -1091,7 +1093,7 @@ TOOLS = [
          "(account), income_statement (revenue, SIG, EBE, net result), monthly (revenue, costs and result by month), balance_sheet, ratios (working capital, payment times, margins), statements (all of these in one file), vat (by month), aged_customers, "
          "aged_suppliers (unpaid invoices and their age at end). reconcile (paths: journal or invoices, then bank statement or "
          "payments). Without files: loan (amount, rate, years or months, insurance), depreciation (amount, years, start = date of "
-         "use, method, end = closing date if not December), investment (flows, rate: NPV, IRR), late_fee (amount, days, end = payment date; rate ONLY if the user gave it), break_even (amount = fixed costs, "
+         "use, method, end = closing date if not December), investment (flows, rate: NPV, IRR), late_fee (amount, days, end = payment date; rate ONLY if the user gave it: otherwise leave it out, the official French rate is built in), break_even (amount = fixed costs, "
          "rate = variable costs in % of revenue), savings (amount, rate, years, monthly).", ["operation"],
          operation={"type": "string", "enum": finance.OPERATIONS}, paths={"type": "array", "items": {"type": "string"}},
          start="First date, 2026-01-01", end="Last date, 2026-12-31", account="Account or prefix: 512",
