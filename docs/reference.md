@@ -29,7 +29,7 @@ Every command, setting and limit. To begin, read the [user guide](guide.md) inst
 | `luna --web`, `--browser`, `--actions` | opens a conversation with web search, the browser or the actions on the Mac turned on |
 | `luna --setup-browser` | downloads the separate browser, once |
 | `luna -p "question"` | a single answer; edits and commands are refused, unless `--mode` is given |
-| `cat f.txt \| luna -p "Summarize"` | same, with standard input |
+| `cat f.txt \| luna -p "Summarize"` | same, with standard input. It counts as one of your files: the web stays closed |
 
 ## In the conversation
 
@@ -114,12 +114,12 @@ Just ask: "What is the total before tax per client in sales.csv?", "Which invoic
 
 | Operation | What to know |
 |---|---|
-| Journal audit | Does not replace the official test tool of the tax administration |
+| Journal audit | Does not replace the official test tool of the tax administration. In a long file, only the first problems of each kind are shown: ask for an Excel file to get them all |
 | Income statement | Usual intermediate balances of the French chart of accounts; check exceptional items, whose definition changed in 2025 |
 | Balance sheet | Simplified; needs the opening entries |
 | VAT | By date of entry; for services taxed on receipts, check when VAT is due |
 | Unpaid invoices | Uses lettering, then references, then the oldest invoice first; age counted from the invoice date |
-| Reconciliation | Groups of invoices paid together are suggestions, to check |
+| Reconciliation | Invoices paid together, and batches such as all the salaries in one transfer, are matched by their total: these are suggestions, to check |
 | Linear depreciation | By days, on a 360-day year |
 | Late penalties | Uses the rate you give, or the official default one, known for 2026 only; after that she asks you |
 
@@ -131,6 +131,8 @@ Just ask: "What is the total before tax per client in sales.csv?", "Which invoic
 
 The calculation is exact, but the model can choose the **wrong calculation**: wrong column, missing filter, days counted instead of sales (seen in tests), VAT rounded on the total instead of per invoice. This is not certified accounting software: have your tax returns and balance sheet checked by a professional. Excel formulas are read with their last saved value.
 
+**Large files.** Files up to 100 MB. The accounts of an invented company of 250 people (93,000 lines, 11 MB) take 1 to 3 seconds per operation, before the time the model needs to answer; six years of them (559,000 lines, 68 MB), about 10 seconds and 1.6 GB of memory. The model only sees the first lines of a long result and its total: ask for a file to get everything, up to 300,000 rows.
+
 ## Taxes of any country
 
 Describe your regime once: "UK employee, 2026-27: allowance 12,570, then 20% up to 37,700 of taxable income, 40% up to 125,140, 45% above. My salary is 60,000". Then "save this regime", and later "use my UK regime for 72,000", or "apply it to staff.xlsx".
@@ -138,7 +140,7 @@ Describe your regime once: "UK employee, 2026-27: allowance 12,570, then 20% up 
 - **No tax rate is included in Luna**: they change every year. She uses yours, or those she reads in a file or on the web (`/web on`). Values that come from her memory are flagged: check them.
 - Every formula is shown next to its result. **Read them**: the arithmetic is exact, but the model can misunderstand a rule, such as what a cap applies to.
 - Saved regimes are text files in `memory/regimes/`, that you can correct by hand. Update them every year.
-- The engine gives the same results as official examples or tables from France, Japan, the United Kingdom and Germany . This says nothing about your own rules: have what you declare checked.
+- The engine gives the same results as official examples or tables from France, Japan, the United Kingdom and Germany. This says nothing about your own rules: have what you declare checked.
 - The journal operations above (income statement, balance sheet, VAT by month) still follow the **French** chart of accounts.
 
 ## Creating files
@@ -232,7 +234,8 @@ After a code change, Luna looks for the project's tests (npm, pytest, unittest, 
 ## Limits of the protection
 
 - Secrets are recognized by their **name or location** (`.env`, `.ssh`, `*.pem`, "password"…). A password in a file with an ordinary name is not detected.
-- Luna's commands run in isolation, with the macOS sandbox, or bubblewrap on Linux and Windows: no network, no secrets, no reading in the rest of your home folder (except installed programs), no clipboard, and writing only in the working folder, temporary files and the caches of development tools. In that folder, they can modify or delete without a backup. If the isolation does not work on a system, Luna refuses to run commands.
+- Luna's commands run in isolation, with the macOS sandbox, or bubblewrap on Linux and Windows: no network, no secrets, no reading in the rest of your home folder (except installed programs), no clipboard, no screenshot, no microphone or camera, and writing only in the working folder, temporary files and the caches of development tools. In that folder, they can modify or delete without a backup. If the isolation does not work on a system, Luna refuses to run commands.
 - Commands that you run with `!` are not sandboxed.
+- Luna can commit, but not create a repository, nor change the Git settings or hooks: they could run programs later, outside the isolation. Type `!git init` yourself.
 - Spotting risky commands is a help, not a guarantee. Read a script before you run it yourself: outside Luna, nothing limits it.
 - `backups/` keeps every replaced file, and is never emptied: delete its content when you like.

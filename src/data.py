@@ -331,7 +331,7 @@ def show(v):
 
 results = {}  # results of the session, reusable in documents: number -> (column names, rows)
 last = 0  # number of the last result; never reused, even in a resumed conversation
-MAX_EXPORT = 100_000
+MAX_EXPORT = 300_000
 
 
 def store(names, rows, limit=MAX_ROWS, title=""):
@@ -391,7 +391,7 @@ def query(paths, sql="", sheet=""):
         finally:
             timer.cancel()
         if len(rows) > MAX_EXPORT:
-            raise DataError(f"Result too large (over {MAX_EXPORT} rows): filter or aggregate.")
+            raise DataError(f"Result too large (over {MAX_EXPORT:,} rows): filter or aggregate.")
         return store(names, rows) + alert
     finally:
         con.close()
