@@ -188,15 +188,17 @@ def who(x):
 
 # ---------- Ledger operations ----------
 
+details = None  # every problem of the last audit, when only a part was shown
+
+
 def audit(lines, start=None, end=None):
     """Looks for the classic mistakes of a journal."""
-    out, passed = [], []
+    global details
+    failed, passed = [], []
 
     def check(title, problems):
         if problems:
-            out.extend((title, where, detail) for where, detail in problems[:25])
-            if len(problems) > 25:
-                out.append((title, "…", t(f"{len(problems) - 25} more", f"{len(problems) - 25} de plus")))
+            failed.append((title, problems))
         else:
             passed.append(title)
     if "journalcode" in lines.columns:
@@ -245,12 +247,13 @@ def audit(lines, start=None, end=None):
         check(t(f"Dates between {start} and {end}", f"Dates entre le {start:%d/%m/%Y} et le {end:%d/%m/%Y}"),
               [(name(key(x)), t(f"line {x.line}, date {x.date}", f"ligne {x.line}, date {x.date:%d/%m/%Y}"))
                for x in lines if x.date and not start <= x.date <= end])
-    check(t("Date, account and amount on each line", "Date, compte et montant sur chaque ligne"), [
-        (t(f"line {x.line}", f"ligne {x.line}"), why) for x in lines if (why := ", ".join(filter(None, (
-            not x.date and t("no date", "pas de date"), not x.account and t("no account", "pas de compte"),
-            not x.debit and not x.credit and t("no amount", "pas de montant"),
-            x.debit and x.credit and t("both debit and credit", "débit et crédit à la fois"),
-            (x.debit < 0 or x.credit < 0) and t("negative amount", "montant négatif")))))])
+    # One check per kind of mistake: thousands of harmless empty lines must not hide a rare serious one.
+    for title, why, wrong in (
+            (t("A date on each line", "Une date sur chaque ligne"), t("no date", "pas de date"), lambda x: not x.date),
+            (t("An account on each line", "Un compte sur chaque ligne"), t("no account", "pas de compte"), lambda x: not x.account),
+            (t("Debit or credit, not both", "Débit ou crédit, pas les deux"), t("both debit and credit", "débit et crédit à la fois"), lambda x: x.debit and x.credit),
+            (t("No negative amount", "Aucun montant négatif"), t("negative amount", "montant négatif"), lambda x: x.debit < 0 or x.credit < 0)):
+        check(title, [(t(f"line {x.line}", f"ligne {x.line}"), why) for x in lines if wrong(x)])
     check(t("Accounts of the French chart", "Comptes du plan comptable"), sorted({
         (t("account", "compte") + " " + x.account, t("unknown class", "classe inconnue")) for x in lines
         if x.account and not re.match(r"[1-8]\d", x.account)}))
@@ -281,13 +284,23 @@ def audit(lines, start=None, end=None):
             low.setdefault(a, (d, cash[a]))
     check(t("Cash is never negative", "Caisse jamais négative"), [
         (t("account", "compte") + " " + a, f"{v} ({d})") for a, (d, v) in low.items()])
+    check(t("An amount on each line", "Un montant sur chaque ligne"), [
+        (t(f"line {x.line}", f"ligne {x.line}"), t("no amount", "pas de montant")) for x in lines if not x.debit and not x.credit])
+    # On the screen, every kind of problem is shown; the Excel file has them all.
+    found = sum(len(ps) for _, ps in failed)
+    shown, out = 25 if found <= 60 else max(3, 60 // len(failed) - 1), []
+    for title, problems in failed:
+        out += [(title, where, detail) for where, detail in problems[:shown]]
+        if len(problems) > shown:
+            out.append((title, "…", t(f"{len(problems) - shown} more", f"{len(problems) - shown} de plus")))
+    details = [(title, where, detail) for title, problems in failed for where, detail in problems] if len(out) < found else None
     notes = [t("Checks passed: ", "Contrôles réussis : ") + "; ".join(passed)] if passed else []
     notes.append(t("This does not replace the official test tool of the tax administration, nor an accountant.",
                    "Ceci ne remplace ni l'outil de test officiel de l'administration, ni un expert-comptable."))
     if per_journal:
         notes.append(t("Entries are numbered separately in each journal.", "Les écritures sont numérotées par journal."))
     summary = [(t("Lines", "Lignes"), len(lines)), (t("Entries", "Écritures"), len(entries)), (t("Total debit", "Total débit"), debit),
-               (t("Total credit", "Total crédit"), credit), (t("Problems found", "Anomalies trouvées"), len(out))]
+               (t("Total credit", "Total crédit"), credit), (t("Problems found", "Anomalies trouvées"), found)]
     return [(t("Summary", "Résumé"), [t("Item", "Élément"), t("Value", "Valeur")], summary),
             (t("Problems", "Anomalies"), [t("Check", "Contrôle"), t("Where", "Où"), t("Detail", "Détail")], out)], notes
 
@@ -600,8 +613,35 @@ def reconcile(first, second, names, account="", days=10):
                 left.remove(x)
                 pairs.append((x, y))
     alone = [y for ys in free.values() for y in ys]
-    for some, others, swap in ((alone, left, False), (left, alone, True)):  # one payment for several invoices
+
+    def families(ls):
+        """Lines of one day that belong together (all the salaries, all the invoices of a customer), by their total."""
+        sets = defaultdict(list)
+        for x in ls:
+            name = f"{x.label} {x.aux_name}".upper()
+            plain = " ".join(w for w in re.findall(r"\w+", name) if not re.search(r"\d", w))
+            stem = re.sub(r"[\W_]*[^\W_]*$", "", x.ref.upper())
+            for kind, key in (("name", name), ("words", plain), ("document", stem), ("day", "all")):
+                if key:
+                    sets[kind, key, x.date, x.value > 0].append(x)
+        totals = defaultdict(list)
+        for group in sets.values():
+            if len(group) > 1:
+                totals[sum(x.value for x in group)].append(group)
+        return totals
+    for some, others, swap in ((alone, left, False), (left, alone, True)):  # one transfer for a whole batch
+        totals, used = families(others), set()
         for y in list(some):
+            options = [g for g in totals.get(y.value, ()) if gap(g[0], y) <= days and not used & {id(x) for x in g}]
+            if options:
+                group = min(options, key=lambda g: (gap(g[0], y), len(g)))
+                used |= {id(x) for x in group}
+                some.remove(y)
+                grouped.append((y, group, swap))
+        others[:] = [x for x in others if id(x) not in used]
+    skipped = len(alone) * len(left) > 4_000_000  # trying every combination would take minutes
+    for some, others, swap in ((alone, left, False), (left, alone, True)):  # one payment for several invoices
+        for y in () if skipped else list(some):
             near = [x for x in others if gap(x, y) <= max(days, 10 if booked else 60) and x.value * y.value > 0][:18]
             group = next((g for n in (2, 3, 4) for g in itertools.combinations(near, n) if sum(x.value for x in g) == y.value), None)
             if group:
@@ -626,9 +666,13 @@ def reconcile(first, second, names, account="", days=10):
            table(t(f"Only in {names[0]}", f"Seulement dans {names[0]}"), left), table(t(f"Only in {names[1]}", f"Seulement dans {names[1]}"), alone)]
     if grouped:
         out.append((t("Groups", "Groupes"), [t("Amount", "Montant"), t("Made of", "Composé de")], [
-            (y.value, ", ".join(f"{x.ref or x.label} {x.value}" for x in g)) for y, g, _ in grouped]))
+            (y.value, ", ".join(f"{x.ref or x.label} {x.value}" for x in g) if len(g) <= 6 else
+             t(f"{len(g)} lines, from", f"{len(g)} lignes, de") + f" {g[0].ref or g[0].label} " + t("to", "à") + f" {g[-1].ref or g[-1].label}") for y, g, _ in grouped]))
     notes = [t(f"Matched by reference, else by amount within {days} days. Positive = money in.",
                f"Rapproché par référence, sinon par montant à {days} jours près. Positif = entrée d'argent.")]
+    if skipped:
+        notes.append(t("WARNING too many unmatched lines to look for small groups: check that both files cover the same account and the same period.",
+                       "WARNING trop de lignes sans correspondance pour chercher de petits groupes : vérifiez que les deux fichiers portent sur le même compte et la même période."))
     if flipped:
         notes.append(t("The first file was read as money going out.", "Le premier fichier a été lu comme des sorties d'argent."))
     if booked and any(is_opening(x) for x in first):

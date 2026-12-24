@@ -339,9 +339,18 @@ def store(names, rows, limit=MAX_ROWS, title=""):
     global last
     last += 1
     results[last] = list(names), list(rows)
-    more = f"\n… {len(rows)} rows in total, {limit} shown" if len(rows) > limit else ""
-    table = "\n".join(" | ".join(r) for r in [list(names)] + [[show(v) for v in r] for r in rows[:limit]])
-    return f"RESULT {last}\n" + (f"{title}\n" if title else "") + table + more
+    lines, size = [], 0
+    for r in rows[:limit]:
+        lines.append(" | ".join(show(v) for v in r))
+        size += len(lines[-1])
+        if size > 6000 and len(lines) >= 5:
+            break
+    if len(lines) < len(rows):
+        # The totals are at the end: they must not disappear with the rows left out.
+        end = [r for r in rows[max(len(lines), len(rows) - 3):] if any(isinstance(v, str) and TOTAL_WORDS.match(v) for v in r)]
+        lines.append(f"… {len(rows)} rows in total, {len(lines)} shown")
+        lines += [" | ".join(show(v) for v in r) for r in end]
+    return f"RESULT {last}\n" + (f"{title}\n" if title else "") + "\n".join([" | ".join(names), *lines])
 
 
 def query(paths, sql="", sheet=""):

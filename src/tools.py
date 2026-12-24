@@ -478,6 +478,8 @@ def Accounting(operation, paths=(), save_to="", language="en", **values):
     result = "\n\n".join(data.store(names, rows, 12 if len(rows) > 70 else 70, title) for title, names, rows in tables)
     result += "".join(f"\n{n if n.startswith('WARNING') else 'NOTE ' + n}" for n in notes)
     if target:
+        if operation == "audit" and finance.details:
+            tables = [tables[0], (tables[1][0], tables[1][1], finance.details)]
         note = save_file(target, export.to_xlsx(tables), result)
         result += f"\nSAVED {len(tables)} sheet(s) to {target}.{note}"
     return result
