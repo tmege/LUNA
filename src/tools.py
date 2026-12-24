@@ -994,14 +994,17 @@ ENOUGH = {"Docs": 4, "Web": 7, "Search": 8, "LS": 10, "Data": 10, "Accounting": 
 
 def insisting(name, args):
     """(number of calls of this tool for the current request, whether this exact one was already made)."""
-    count, same, changed = 0, False, False
+    count, same, changed, answered = 0, False, False, 0
     for m in reversed(history()):
         if m.get("role") == "user":
             break
         count += m.get("tool_name") == name
+        answered += m.get("role") == "tool"
         changed |= m.get("tool_name") in ("Write", "Edit", "Bash")  # what was read may have changed
-        if m.get("role") == "assistant" and count and not changed:
-            same |= any(c["function"]["name"] == name and (c["function"].get("arguments") or {}) == args for c in m.get("tool_calls") or [])
+        if m.get("role") == "assistant":
+            # Several calls can be made at once: those without a result yet, this one included, are not repetitions.
+            made, answered = (m.get("tool_calls") or [])[:answered], 0
+            same |= not changed and any(c["function"]["name"] == name and (c["function"].get("arguments") or {}) == args for c in made)
     return count, same
 
 
