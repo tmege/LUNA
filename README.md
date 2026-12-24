@@ -249,6 +249,8 @@ December 2026.
 
 The browser was tried on a Mac only, on practice sites and against a hostile test site. The actions on the Mac were tried with a simulated Reminders, Calendar and Music; only the volume was read for real. Heat and power were measured on a Mac; the Linux version was only tried with simulated sensors.
 
+**Accounting on a large file.** We invented a company of 250 people: 93,000 accounting lines, payroll, invoices, a bank statement, and mistakes hidden on purpose. The large model was asked 13 questions, once each: revenue, VAT, unpaid invoices, payroll by department, bank reconciliation, audit. All the expected figures, calculated separately, were in its answers. On 29 shorter accounting questions it got 27 right the first time; the two others led to corrections in Luna and were then answered correctly. This is one company, not a guarantee.
+
 Not tried outside the Mac: the browser, the two recommended models, a graphics card, a microphone, and the AppArmor profile of recent Ubuntu. On Linux and Windows, iPhone photos (HEIC) are not read. Not supported: Macs with an Intel chip, Alpine Linux.
 
 ## What is in this repository

@@ -931,7 +931,8 @@ class App:
                     say("     Everything stays on this computer, nothing is recorded. Permissions are given on the keyboard.")
                 else:
                     say(f"  ⎿  Voice is not available: {self.deaf}", "red")
-                    say(f"     To install it, run: {core.tools.BASE}/install.sh")
+                    if not voice.installed():
+                        say(f"     To install it, run: {core.tools.BASE}/install.sh")
             else:
                 self.stop_listening()
                 say("  ⎿  Voice off, the microphone is closed")
