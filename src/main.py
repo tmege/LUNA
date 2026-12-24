@@ -317,6 +317,7 @@ class Progress:
 
     def __init__(self, ag):
         self.ag, self.start, self.tail, self.first, self.label, self.count = ag, time.time(), "", True, None, 0
+        self.looked, self.others = 0, 0  # other windows using the model
 
     def __rich_console__(self, cons, options):
         writing = list(draft.lines(cons, options))
@@ -331,6 +332,11 @@ class Progress:
         label = self.label or ("Thinking…" if self.ag.ready.is_set() else "Loading the model into memory…")
         if self.label is None and not self.ag.ready.is_set() and t > 3:
             label += " (can take up to a minute)"
+        if not self.count and t > 5:
+            if t - self.looked > 2:
+                self.looked, self.others = t, core.others_busy()
+            if self.others:
+                label = "Waiting for another Luna window to finish (the model answers one at a time)"
         info = f" ({t:.0f}s" + (f" · ↓ {self.count} tokens" if self.count else "") + " · esc to interrupt)"
         yield Text.assemble((SPINNER[int(t * 8) % len(SPINNER)] + " " + label, ACCENT), (info, "dim"))
         for line in writing:
@@ -621,6 +627,11 @@ class App:
                     say("  ⎿  Long conversation: older exchanges were shortened")
                 msg = self.generate(ag.messages)
                 ag.messages.append(msg)
+                if ag.stopped:
+                    say(f"  ⎿  Stopped: {ag.stopped}. Rephrase, or type 'continue'.", "red")
+                    if not msg.get("tool_calls"):
+                        self.check_figures(self.suspicious(msg["content"]))
+                        break
                 if not msg.get("tool_calls"):
                     if not msg["content"].strip():
                         say("  ⎿  (empty answer, try rephrasing)")
@@ -1259,6 +1270,13 @@ def headless(request):
                 print(clean(piece), end="", flush=True)
         if piece["content"] and not hold:
             print()
+        if ag.stopped:
+            print(f"Stopped: {ag.stopped}.", file=sys.stderr)
+            if not piece.get("tool_calls"):
+                if hold:
+                    print(clean(piece["content"]))
+                    print("WARNING: the figures of this answer were not checked.", file=sys.stderr)
+                return 1
         if not piece.get("tool_calls"):
             unknown = data.unverified(piece["content"], data.sources(
                 m for m in ag.messages if not m["content"].startswith("[Automatic check]"))) if hold else []

@@ -127,6 +127,7 @@ Then put `{"model": "NAME"}` in `config.local.json`. The model must have the "to
 |---|---|
 | "Model not found" | run the installer again |
 | "Ollama is not responding" | run `ollama serve` and read the error |
+| "Stopped: the answer was too long" | an answer is limited to a third of `context` (about 10,900 tokens), so that it cannot go on for ever. Type "continue", or ask for a shorter part |
 | Slow first message | normal: the model is being loaded into memory |
 | Slow computer | lower `context`, or use a smaller model |
 | Free the memory now | `ollama stop qwen3.8:27b` |

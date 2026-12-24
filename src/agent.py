@@ -1,4 +1,5 @@
 """Conversation with the local model, through Ollama."""
+import atexit
 import datetime
 import http.client
 import json
@@ -224,6 +225,46 @@ def opening():
         "Answer only: Understood.")), message("assistant", "Understood.")]
 
 
+RUNNING = tools.BASE / "memory" / "running"  # one small file per Luna window: "busy" or "idle"
+mark = None
+
+
+def signal(state):
+    """Tells the other windows whether this one is using the model, which answers one request at a time."""
+    global mark
+    try:
+        if mark is None:
+            RUNNING.mkdir(parents=True, exist_ok=True, mode=0o700)
+            mark = RUNNING / str(os.getpid())
+            atexit.register(lambda f=mark: f.unlink(missing_ok=True))
+        mark.write_text(state)
+    except OSError:
+        pass  # only used for a message
+
+
+def others_busy():
+    """How many other windows are using the model now."""
+    count = 0
+    for f in RUNNING.glob("[0-9]*") if RUNNING.is_dir() else ():
+        try:
+            pid = int(f.name)
+            if pid == os.getpid():
+                continue
+            os.kill(pid, 0)
+            count += f.read_text() == "busy"
+        except ProcessLookupError:
+            f.unlink(missing_ok=True)  # closed without warning
+        except (OSError, ValueError):
+            pass
+    return count
+
+
+def looping(text):
+    """The model sometimes repeats the same words for ever: the last 1,500 characters are one passage, 4 times or more."""
+    end = text[-1500:]
+    return len(end) == 1500 and len(set(end)) > 1 and any(end[p:] == end[:-p] for p in range(1, 376))
+
+
 class Agent:
     def __init__(self):
         self.messages = [system_message(), *opening()]
@@ -231,6 +272,7 @@ class Agent:
         self.tokens = 0
         self.ready = threading.Event()  # model loaded and instructions read
         self.cancelled = False
+        self.stopped = ""  # why the last answer was ended by Luna herself
         self.sock = None
         self.file = None
 
@@ -241,7 +283,7 @@ class Agent:
             messages = [{k: v for k, v in m.items() if k != "images"} for m in messages]
         body = {"model": CONFIG["model"], "messages": messages, "tools": tools.schemas(), "stream": True,
                 "think": CONFIG["think"], "keep_alive": CONFIG["keep_alive"],
-                "options": {"num_ctx": CONFIG["context"], **SAMPLING[bool(CONFIG["think"])], **extra}}
+                "options": {"num_ctx": CONFIG["context"], "num_predict": CONFIG["context"] // 3, **SAMPLING[bool(CONFIG["think"])], **extra}}
         c = http.client.HTTPConnection(HOST, PORT, timeout=900)
         c.connect()
         return c, body
@@ -251,6 +293,7 @@ class Agent:
         try:
             fresh = len(self.messages) == HEAD
             # A resumed conversation is read up to its last answer, which the next message will follow.
+            signal("busy")
             c, body = self.request(self.messages[:-1], num_predict=12 if fresh else 1)
             body["stream"] = False
             c.request("POST", "/api/chat", json.dumps(body), {"Content-Type": "application/json"})
@@ -260,6 +303,7 @@ class Agent:
                 self.messages[HEAD - 1] = message("assistant", answer["content"])  # exactly what the model has in mind
         except (OSError, ValueError, http.client.HTTPException):
             pass  # harmless: the first answer will just be slower
+        signal("idle")
         self.loading = False
         self.ready.set()
 
@@ -282,7 +326,9 @@ class Agent:
             start_server()
             c, body = self.request(messages)
         self.sock = c.sock
-        content, thinking, calls, finished = "", "", [], False
+        content, thinking, calls, finished, pieces = "", "", [], False, 0
+        self.stopped = ""
+        signal("busy")
         try:
             if self.cancelled:
                 raise KeyboardInterrupt
@@ -305,8 +351,14 @@ class Agent:
                     content += m["content"]
                     yield "text", m["content"]
                 calls += m.get("tool_calls") or []
+                pieces += 1
+                if pieces % 100 == 0 and (looping(content) or looping(thinking)):
+                    self.stopped, finished = "she was repeating herself", True
+                    break
                 if d.get("done"):
                     finished = True
+                    if d.get("done_reason") == "length":
+                        self.stopped = "the answer was too long"
                     self.tokens = d.get("prompt_eval_count", 0) + d.get("eval_count", 0)
             if not finished and not self.cancelled:
                 raise ModelError("The answer was cut off (Ollama closed the connection).")
@@ -316,6 +368,7 @@ class Agent:
         finally:
             self.sock = None
             c.close()
+            signal("idle")
         if self.cancelled:
             raise KeyboardInterrupt
         msg = {"role": "assistant", "content": content}

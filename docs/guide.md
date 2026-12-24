@@ -149,6 +149,8 @@ Say "Remember that I prefer short answers". She will use it next time. `/memory`
 | "Model not found" or "Ollama is not installed" | Paste the installation line again: it repairs what is missing |
 | She is stuck or off topic | Esc, then say it differently. Otherwise `/clear` |
 | She refuses to read a file | Its name looks like a secret (password, key…): rename it if it holds none |
+| "Waiting for another Luna window" | The model answers one request at a time: let the other window finish, or press Esc in it |
+| "Stopped: she was repeating herself" | It happens with small models running at home: ask again in other words |
 | She is slow | Close heavy applications, and see "Go faster" |
 | The web search or the browser is closed | The conversation contains a file: `/clear` |
 | "error 403" on a page | This site refuses programs. Try `/browser`, or another site |
