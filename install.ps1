@@ -3,11 +3,11 @@
 #
 #   In PowerShell:  irm https://raw.githubusercontent.com/tmege/luna/main/install.ps1 | iex
 #   From a copy of the project (git clone), Luna is taken from that copy:
-#                   powershell -ExecutionPolicy Bypass -File install.ps1 [-Check] [-NoVoice] [-NoDocs]
-param([switch]$Check, [switch]$NoVoice, [switch]$NoDocs, [string]$Distro = "Ubuntu")
+#                   powershell -ExecutionPolicy Bypass -File install.ps1 [-Check] [-NoVoice] [-NoDocs] [-NoBrowser]
+param([switch]$Check, [switch]$NoVoice, [switch]$NoDocs, [switch]$NoBrowser, [string]$Distro = "Ubuntu")
 
 function Install-Luna {
-    param([switch]$Check, [switch]$NoVoice, [switch]$NoDocs, [string]$Distro)
+    param([switch]$Check, [switch]$NoVoice, [switch]$NoDocs, [switch]$NoBrowser, [string]$Distro)
     $ErrorActionPreference = "Stop"
     $env:WSL_UTF8 = "1"  # otherwise wsl.exe answers in UTF-16
     $script = "https://raw.githubusercontent.com/tmege/luna/main/install.sh"
@@ -110,6 +110,7 @@ function Install-Luna {
     $options = @()
     if ($NoVoice) { $options += "--no-voice" }
     if ($NoDocs) { $options += "--no-docs" }
+    if ($NoBrowser) { $options += "--no-browser" }
     & wsl.exe -d $Distro --cd ~ --exec bash -lc "command -v curl >/dev/null && command -v git >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq curl git ca-certificates; }"
     if ($LASTEXITCODE -ne 0) { Bad "curl and git could not be installed in $Distro."; return }
     if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot ".git"))) {
@@ -146,4 +147,4 @@ function Install-Luna {
     Info "Open a new terminal window, go to a folder (cd, then the path of the folder), then type: luna"
 }
 
-Install-Luna -Check:$Check -NoVoice:$NoVoice -NoDocs:$NoDocs -Distro $Distro
+Install-Luna -Check:$Check -NoVoice:$NoVoice -NoDocs:$NoDocs -NoBrowser:$NoBrowser -Distro $Distro

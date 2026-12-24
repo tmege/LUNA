@@ -6,6 +6,7 @@
 #
 #   --check      only lists what is there and what is missing; changes nothing
 #   --no-voice   without the voice        --no-docs   without the programming manuals
+#   --no-browser   without the separate browser
 set -euo pipefail
 
 REPO="https://github.com/tmege/luna.git"
@@ -18,8 +19,8 @@ fi
 BIN="$HOME/.local/bin"
 LINK="$BIN/luna"
 API="http://127.0.0.1:11434"
-USAGE="Usage: ./install.sh [--check] [--no-voice] [--no-docs]"
-VOICE=1 DOCS=1 CHECK=0 SERVER="" WSL=0 GPU=0
+USAGE="Usage: ./install.sh [--check] [--no-voice] [--no-docs] [--no-browser]"
+VOICE=1 DOCS=1 BROWSER=1 CHECK=0 SERVER="" WSL=0 GPU=0
 MISSING=() PROBLEMS=0
 
 step() { printf '\n\033[1;35m⏺ %s\033[0m\n' "$1"; }
@@ -190,6 +191,7 @@ main() {
       --check) CHECK=1 ;;
       --no-voice) VOICE=0 ;;
       --no-docs) DOCS=0 ;;
+      --no-browser) BROWSER=0 ;;
       -h|--help) echo "$USAGE"; exit 0 ;;
       *) fail "Unknown option: $arg. $USAGE" ;;
     esac
@@ -278,6 +280,11 @@ main() {
   if [ "$DOCS" = 1 ]; then  # useful, but not needed to run: a failure must not stop the installation
     step "Programming documentation"
     .venv/bin/python src/main.py --setup-docs || info "Incomplete. To try again later: luna --setup-docs"
+  fi
+
+  if [ "$BROWSER" = 1 ]; then  # same
+    step "Separate browser"
+    .venv/bin/python src/main.py --setup-browser || info "Not installed: Luna works without it. To try again later: luna --setup-browser"
   fi
 
   step "Language model"

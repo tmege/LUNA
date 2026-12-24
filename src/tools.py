@@ -21,6 +21,8 @@ import unicodedata
 import warnings
 from pathlib import Path
 
+import actions as mac
+import browser as chromium
 import data
 import export
 import finance
@@ -46,6 +48,8 @@ MAX_SCANS = 3  # scanned pages per call
 
 command_network = False
 web = False  # web search, off unless the user turns it on
+browser = False  # separate browser window, off unless the user turns it on
+actions = False  # actions on the Mac (apps, reminders, calendar, volume, music), same
 history = list  # replaced by the interface: messages of the current conversation
 vision = True  # whether the current model can see images
 # manual: asks for edits and commands. accept edits: asks for commands only. plan: changes nothing.
@@ -707,18 +711,20 @@ def show_diff(lines):
 
 # ---------- Web ----------
 
-OWN = ("Web", "Docs", "Remember")  # tools that read nothing from the computer
+OWN = ("Web", "Browser", "Docs", "Remember")  # tools that read nothing from the computer
+DONE = "Done. "  # start of the result of an action that read nothing
 
 
 def private(messages):
     """The conversation contains files, folders or command outputs."""
-    return any((m.get("role") == "tool" and m.get("tool_name") not in OWN) or (m.get("role") == "user" and re.match(
+    return any((m.get("role") == "tool" and m.get("tool_name") not in OWN
+                and not (m.get("tool_name") == "Actions" and m.get("content", "").startswith((DONE, "ERROR")))) or (m.get("role") == "user" and re.match(
         r"I ran: |Summary of our conversation", m.get("content", ""))) or "[Content already attached" in m.get("content", "")
         for m in messages)
 
 
 def browsed(messages):
-    return any(m.get("tool_name") == "Web" for m in messages)
+    return any(m.get("tool_name") in ("Web", "Browser") for m in messages)
 
 
 def trusted():
@@ -736,6 +742,104 @@ def Web(search="", url="", offset=0):
         return internet.page(url, offset) if url else internet.search(search)
     except internet.WebError as e:
         raise Refusal(str(e))
+
+
+approved_sites = set()  # sites where the user allowed typing and ordinary clicks, until the window is closed
+
+
+def Browser(action, url="", element=0, text="", enter=False, offset=0):
+    if not browser:
+        raise Refusal("The browser is off. The user can turn it on with /browser on.")
+    if private(history()):
+        raise Refusal("The browser is closed in this conversation: it contains files or command outputs, and nothing of them may "
+                      "leave the computer. Tell the user to start a new conversation with /clear to use it.")
+    if not chromium.installed():
+        raise Refusal("The browser is not installed. The user can install it with: luna --setup-browser")
+    w, stopped = chromium.window(), threading.Event()
+
+    def do(function, *args):
+        with running(stopped.set):
+            return w.do(function, *args, stopped=stopped)
+
+    try:
+        if action == "open":
+            return do(w.open, url)
+        if action == "back":
+            return do(w.back)
+        if action == "read":
+            return do(w.read, offset)
+        if action == "close":
+            do(w.stop)
+            approved_sites.clear()
+            return "The window is closed."
+        if action == "look":
+            if not vision:
+                raise Refusal("The current model cannot see images.")
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / "page.png"
+                p.write_bytes(do(w.look))
+                result = Media(internet.HEADER + "What the window shows, attached. To act, use the numbers given by read.")
+                result.images = (shrink(p, IMAGE_SIZE)[0],)
+            return result
+        if action not in ("click", "type"):
+            raise Refusal("Unknown action. Possible: open, read, click, type, look, back, close.")
+        facts = do(w.details, element)
+        text = clean(str(text))
+        enter = enter is True or str(enter).lower() == "true"
+        if action == "type":
+            if reason := chromium.forbidden(facts, text):
+                raise Refusal(reason)
+        elif facts["type"] == "file":
+            raise Refusal("Luna does not send files to a site. The user can do it in the window.")
+        allow_browser(action, facts, text, enter)
+        return do(w.click, element, facts) if action == "click" else do(w.type, element, text, enter, facts)
+    except (chromium.BrowserError, internet.WebError) as e:
+        raise Refusal(str(e))
+
+
+def allow_browser(action, facts, text, enter):
+    """Asks before typing or pressing a button. Following a link is free, like reading a page."""
+    if mode == "plan":
+        raise Refusal("Plan mode is on: do not click or type, present a plan instead.")
+    acts = action == "click" or enter
+    serious = acts and chromium.serious(facts, enter)
+    if action == "click" and re.match(r"https?://", facts["href"]) and not serious and not facts["login"]:
+        return
+    # A place where the user may have signed in: every action is shown.
+    careful = serious or facts["login"]
+    if facts["host"] in approved_sites and not careful:
+        return
+    name = facts["label"] or facts["type"] or facts["tag"].lower()
+    lines = [f"Site: {facts['host']}", f"Click: {name}" if action == "click" else f"Type: {text}\nIn: {name}" + ("\nThen press Enter" if enter else "")]
+    if facts["filled"] and (facts["submits"] or enter):
+        lines.append("Form:\n" + "\n".join(f"  {clean(l)}" for l in facts["filled"]))
+    if confirm("text", "Browser", "\n".join(lines), "Do you want Luna to do this?",
+               always=None if careful else f"Yes, and don't ask again on {facts['host']}, except to send, order or delete",
+               risky="this may order, send, publish or delete something. Luna cannot undo it." if serious else False) == "always":
+        approved_sites.add(facts["host"])
+
+
+allowed_actions = set()  # light actions allowed for the session
+
+
+def Actions(action, title="", when="", minutes=60, value="", notes="", place="", into=""):
+    if not actions:
+        raise Refusal("Actions on the Mac are off. The user can turn them on with /actions on.")
+    try:
+        lines, act = mac.prepare(action, *(clean(x) if isinstance(x, str) else x for x in (title, when, minutes, value, notes, place, into)))
+        if lines:
+            if mode == "plan" and action != "list_reminders":
+                raise Refusal("Plan mode is on: do nothing, present a plan instead.")
+            light = mac.LIGHT.get(action)
+            if not (light and (action in allowed_actions or trusted() == "auto")):
+                if confirm("text", "Action on this Mac", "\n".join(lines), "Do you want Luna to do this?",
+                           always=f"Yes, and don't ask again for {light} in this session" if light else None) == "always":
+                    allowed_actions.add(action)
+        result = act()
+    except mac.ActionError as e:
+        raise Refusal(str(e))
+    # What was read from an app is personal: it closes the web for this conversation (see private).
+    return result if action == "list_reminders" or (action == "music" and value == "playing") else DONE + result
 
 
 def Docs(query="", language="", page="", offset=0):
@@ -975,6 +1079,19 @@ TOOLS = [
          "Search first, then open the best pages, preferring official and well-known sources. Give their addresses.", [],
          search="Words to search, in the language of the expected pages", url="Address of a page to read",
          offset={"type": "integer", "description": "To read further into a long page"}),
+    tool(Browser, "A real browser window, empty and separate from the user's own: no account, nothing kept. For sites that need clicks, forms or JavaScript; "
+         "to only read or search, Web is faster. open gives the text of the page, where [12 button: Search] is element 12. Then click, or type in a "
+         "field (enter: true to validate; in a list, text is the exact choice). Refuse cookies when asked. If a password, a payment, a code or a captcha is "
+         "needed, stop and tell the user to do it in the window. Never order, send or publish anything that the user did not ask for.", ["action"],
+         action={"type": "string", "enum": ["open", "read", "click", "type", "look", "back", "close"], "description": "look = image of the window, slow: only if the text is not enough"},
+         url="open: address", element={"type": "integer", "description": "click, type: number of the element"}, text="type: the text",
+         enter={"type": "boolean", "description": "type: press Enter after"}, offset={"type": "integer", "description": "read: further into a long page"}),
+    tool(Actions, "Acts on this Mac: open_app (value = English name), volume (value = 0 to 100, mute, unmute, or empty to know it), music (value = play, pause, next, "
+         "previous, playing; title = song, artist or album to play), create_reminder, list_reminders, create_event in the calendar. The program asks the user "
+         "for confirmation. It cannot read the calendar, nor change or delete anything. Never invent a date or a time: ask.", ["action"],
+         action={"type": "string", "enum": mac.NAMES}, title="Reminder, event or song", when="2026-12-31 15:00, or 2026-12-31 for a whole day",
+         minutes={"type": "integer", "description": "Length of the event, default 60"}, value="See above", notes="Only details that the user gave and that are not in the title", place="Event: optional",
+         into="Name of the list or calendar, only if the user names one"),
     tool(Remember, "Saves one line: a lasting preference or decision the user just expressed. "
          "Not for plain questions, nor to describe the current request. Never a secret.", ["note"], note="The note"),
 ]
@@ -984,12 +1101,12 @@ SCHEMAS = [s for _, s in TOOLS]
 
 def schemas():
     """The model only sees the web tool while the web is on, and the documentation once it is installed."""
-    hidden = {n for n, shown in (("Web", web), ("Docs", any(library.FOLDER.glob("*.db")))) if not shown}
+    hidden = {n for n, shown in (("Web", web), ("Browser", browser), ("Actions", actions and MAC), ("Docs", any(library.FOLDER.glob("*.db")))) if not shown}
     return [s for s in SCHEMAS if s["function"]["name"] not in hidden]
 
 
 # Calls per request, before the model is told to conclude. Without this, it can repeat almost the same search 25 times.
-ENOUGH = {"Docs": 4, "Web": 7, "Search": 8, "LS": 10, "Data": 10, "Accounting": 10, "Tax": 8, "Read": 15}
+ENOUGH = {"Docs": 4, "Web": 7, "Search": 8, "LS": 10, "Data": 10, "Accounting": 10, "Tax": 8, "Read": 15, "Actions": 8}
 
 
 def insisting(name, args):
@@ -1000,7 +1117,7 @@ def insisting(name, args):
             break
         count += m.get("tool_name") == name
         answered += m.get("role") == "tool"
-        changed |= m.get("tool_name") in ("Write", "Edit", "Bash")  # what was read may have changed
+        changed |= m.get("tool_name") in ("Write", "Edit", "Bash", "Actions")  # what was read may have changed
         if m.get("role") == "assistant":
             # Several calls can be made at once: those without a result yet, this one included, are not repetitions.
             made, answered = (m.get("tool_calls") or [])[:answered], 0

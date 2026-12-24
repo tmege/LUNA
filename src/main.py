@@ -38,6 +38,7 @@ from rich.table import Table
 from rich.text import Text
 
 import agent as core
+import browser
 import data
 import library
 import tools
@@ -57,6 +58,8 @@ DICTATED = "\n\n[Message dictated by voice"
 COMMANDS = {
     "/help": "Show commands and shortcuts",
     "/add-dir": "Let Luna work in another folder too: /add-dir <folder>",
+    "/actions": "Let Luna act on this Mac: apps, reminders, calendar, volume, music (on or off)",
+    "/browser": "Give Luna a separate browser window: click, fill in forms (on or off)",
     "/clear": "Start a new conversation",
     "/compact": "Summarize the conversation to free up context",
     "/context": "Show context usage",
@@ -114,8 +117,19 @@ def modifier_held():
 
 def menu(options, start=0):
     """Arrow-key menu. Returns the index, or None with Esc or Ctrl-C."""
-    state = {"i": start}
+    # Someone who is typing must not answer by accident: keys only count after a second without any.
+    state = {"i": start, "busy": time.time() if time.time() - draft.last < 3 else 0}
     kb = KeyBindings()
+
+    @Condition
+    def busy():
+        return time.time() - state["busy"] < 1
+
+    def ignore(e):
+        state["busy"] = time.time()
+    for key in ("enter", *"123456789"):
+        kb.add(key, filter=busy, eager=True)(ignore)
+    kb.add("<any>", filter=busy)(ignore)  # not eager: the answers of the terminal itself must get through
 
     @kb.add("up")
     def _(e):
@@ -177,13 +191,14 @@ def ask(kind, title, body, question, always=None, risky=False):
     content = diff_view(body) if kind == "diff" else Text(clean(body))
     parts = [content]
     if risky:
-        parts.append(Text("\nWarning: this command may delete or overwrite data. No backup is made.", "bold red"))
+        parts.append(Text("\nWarning: " + (risky if isinstance(risky, str) else "this command may delete or overwrite data. No backup is made."), "bold red"))
     console.print(Panel(Group(*parts), title=Text(clean(title).replace(str(tools.HOME), "~"), "bold"), title_align="left",
                         border_style="red" if risky else ACCENT))
     say(question, "bold")
     choices = [("yes", "Yes")] + ([("always", always)] if always else []) + \
               [("no", "No, and tell Luna what to do differently (esc)")]
-    i = menu([c[1] for c in choices], start=len(choices) - 1 if risky else 0)
+    # With a message being written, Enter was probably meant for it: it must not mean yes.
+    i = menu([c[1] for c in choices], start=len(choices) - 1 if risky or draft.text.strip() else 0)
     answer = choices[i][0] if i is not None else "no"
     say(f"  ⎿  {'Rejected' if answer == 'no' else 'Approved'}")
     return answer
@@ -285,10 +300,11 @@ class Progress:
         self.ag, self.start, self.tail, self.first, self.label, self.count = ag, time.time(), "", True, None, 0
 
     def __rich_console__(self, cons, options):
+        writing = list(draft.lines(cons, options))
         if self.tail.strip():
             body = markdown(self.tail)
             lines = cons.render_lines(bullet(body) if self.first else Padding(body, (0, 0, 0, 2)), options, pad=False)
-            for line in lines[-max(3, cons.height - 6):]:
+            for line in lines[-max(3, cons.height - 7 - len(writing)):]:
                 yield Segments(line)
                 yield Segment.line()
             yield Text("")
@@ -298,20 +314,97 @@ class Progress:
             label += " (can take up to a minute)"
         info = f" ({t:.0f}s" + (f" · ↓ {self.count} tokens" if self.count else "") + " · esc to interrupt)"
         yield Text.assemble((SPINNER[int(t * 8) % len(SPINNER)] + " " + label, ACCENT), (info, "dim"))
+        for line in writing:
+            yield Segments(line)
+            yield Segment.line()
+
+
+class Draft:
+    """What the user types while Luna works. Enter puts a message in the queue: it is sent when she has finished."""
+
+    TOKEN = re.compile(rb"\x1b\[200~(.*?)\x1b\[201~|\x1b\[(?:13;\d+u|27;\d+;13~)|\x1b[\r\n]|\x1b\[(?!200~)[0-?]*[ -/]*[@-~]|\x1bO.|\x1b[^\[O]|[^\x1b]", re.S)
+
+    def __init__(self):
+        self.text, self.queue, self.pending, self.last = "", [], b"", 0.0
+
+    def feed(self, data):
+        self.last = time.time()
+        data, out, pos = self.pending + data, b"", 0
+        while m := self.TOKEN.match(data, pos):
+            pos, key = m.end(), m[0]
+            if m[1] is not None:
+                out += m[1].replace(b"\r\n", b"\n").replace(b"\r", b"\n")  # pasted: its line breaks do not send it
+            elif key in (b"\x1b\r", b"\x1b\n") or key.startswith((b"\x1b[13;", b"\x1b[27;")):
+                out += b"\n"
+            elif key in (b"\r", b"\n"):
+                self.add(out)
+                out = b""
+                if modifier_held():
+                    self.text += "\n"
+                elif self.text.strip():
+                    self.queue.append(self.text.strip())
+                    self.text = ""
+            elif key in (b"\x7f", b"\x08", b"\x15", b"\x17"):
+                self.add(out)
+                out = b""
+                self.text = "" if key == b"\x15" else re.sub(r"\S*\s*$", "", self.text) if key == b"\x17" else self.text[:-1]
+            elif key[0] != 0x1b:
+                out += key
+        self.pending = data[pos:]
+        # A letter can arrive in two pieces.
+        for n in range(1, 4):
+            if len(out) >= n and out[-n] >= 0xC0 and n < (2 if out[-n] < 0xE0 else 3 if out[-n] < 0xF0 else 4):
+                self.pending, out = out[-n:] + self.pending, out[:-n]
+                break
+        self.add(out)
+
+    def add(self, data):
+        self.text += clean(data.decode("utf-8", "ignore").replace("\t", " "))
+
+    def take_back(self):
+        """After an interruption, nothing is sent by itself: the queue returns to the input line."""
+        self.text, self.queue = "\n".join([*self.queue, self.text]).strip("\n"), []
+
+    def lines(self, cons, options):
+        for q in self.queue[-3:]:
+            yield from cons.render_lines(Text("  next: " + " ".join(q.split())[:200], "dim", no_wrap=True, overflow="ellipsis"), options, pad=False)
+        yield from cons.render_lines(Text.assemble(("> ", "bold"), self.text, ("▌", "dim"), ("" if self.text or self.queue else " you can already type your next message", "dim")),
+                                     options, pad=False)[-4:]
+
+
+draft = Draft()
+
+
+@contextlib.contextmanager
+def typing():
+    """During a whole turn, keys are neither shown by the terminal nor lost, even between two steps."""
+    if not sys.stdin.isatty():
+        yield
+        return
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    tty.setcbreak(fd)
+    try:
+        yield
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        console.file.write("\x1b[?2004l")
+        console.file.flush()
 
 
 class Keys:
-    """While Luna works: Esc interrupts, other keys are kept for the next message."""
+    """While Luna works: Esc interrupts, other keys go to the draft, or are ignored."""
 
-    late = b""  # typed while a command was running
-
-    def __init__(self, on_escape):
-        self.on_escape, self.typed, self.stop = on_escape, b"", threading.Event()
+    def __init__(self, on_escape, keep=True):
+        self.on_escape, self.keep, self.stop = on_escape, keep, threading.Event()
 
     def __enter__(self):
         self.fd = sys.stdin.fileno()
         self.saved = termios.tcgetattr(self.fd)
         tty.setcbreak(self.fd)
+        if self.keep:
+            console.file.write("\x1b[?2004h")  # the terminal then marks what is pasted
+            console.file.flush()
         self.thread = threading.Thread(target=self.watch, daemon=True)
         self.thread.start()
         return self
@@ -322,10 +415,10 @@ class Keys:
                 data = os.read(self.fd, 4096)
                 if not data:
                     return
-                if data == b"\x1b":
+                if data == b"\x1b" and not draft.pending:
                     self.on_escape()
-                elif not data.startswith(b"\x1b"):
-                    self.typed += data
+                elif self.keep:
+                    draft.feed(data)
 
     def __exit__(self, *_):
         self.stop.set()
@@ -338,14 +431,17 @@ def running(stop):
     """Animation while a command runs. Esc stops it."""
     progress = Progress(None)
     progress.label = "Running…"
-    with Keys(stop) as keys, Redraw(progress, console=console, refresh_per_second=10, transient=True):
+    with Keys(stop), Redraw(progress, console=console, refresh_per_second=10, transient=True):
         yield
-    Keys.late += keys.typed
 
 
 def describe(name, args):
     if not isinstance(args, dict):
         return name
+    if name in ("Browser", "Actions"):
+        order = ("action", "url", "element", "title", "value", "text", "when")
+        main = " ".join(clean(" · ".join(str(args[k]) for k in order if args.get(k))).split())
+        return f"{name}({main[:100]}{'…' if len(main) > 100 else ''})"
     main = args.get("operation") or args.get("regime") or args.get("save_as") or args.get("search") or args.get("url") or args.get("page") or " · ".join(filter(None, (args.get("query"), args.get("language")))) or args.get("sql") or args.get("command") or args.get("text") or args.get("path") or args.get("note") or args.get("rules") or ", ".join(map(str, args.get("paths") or []))
     main = " ".join(clean(str(main)).split())
     return f"{name}({main[:100]}{'…' if len(main) > 100 else ''})"
@@ -372,6 +468,12 @@ def summary(name, result, ok):
     if name == "Docs":
         found = [l.split("] ", 1)[1] for l in lines if re.match(r"\[[\w-]+/.*\] ", l)]
         return " · ".join(x[:50] for x in found[:3]) or lines[0][:100]
+    if name == "Browser" and len(lines) > 1 and lines[1].startswith("Page: "):
+        return lines[1].removeprefix("Page: ")[:90]
+    if name == "Browser" and getattr(result, "images", ()):
+        return "Looked at the window"
+    if name == "Actions":
+        return "\n     ".join(lines[:12] + ([f"… +{len(lines) - 12} lines"] if len(lines) > 12 else [])).removeprefix(tools.DONE)
     if name == "Web":
         return f"Found {sum(bool(re.match(r'\d+\. ', l)) for l in lines)} results" if len(lines) > 1 and lines[1].startswith("Results") \
             else lines[1].removeprefix("Page: ")[:90] if len(lines) > 1 else lines[0]
@@ -434,7 +536,6 @@ def attach(line):
 class App:
     def __init__(self):
         self.agent = core.Agent()
-        self.typed = ""
         self.last_interrupt = 0.0
         self.verify = True
         self.mouth = None  # speaks the answers in voice mode
@@ -462,7 +563,7 @@ class App:
                 console.print()
                 progress.first = False
 
-        with Keys(self.interrupt) as keys:
+        with Keys(self.interrupt):
             try:
                 with Redraw(progress, console=console, refresh_per_second=10, transient=True):
                     for kind, piece in self.agent.stream(messages):
@@ -482,8 +583,6 @@ class App:
                 flush(text)
                 if aloud:
                     self.mouth.flush()
-                self.typed += (Keys.late + keys.typed).decode("utf-8", "ignore")
-                Keys.late = b""
         return message
 
     def turn(self, request, images=()):
@@ -529,12 +628,15 @@ class App:
                 say(f"✻ Worked for {time.time() - started:.0f}s")
         except tools.Rejected:
             ag.close_turn()
+            draft.take_back()
             say("  ⎿  What should Luna do instead?")
         except KeyboardInterrupt:
             ag.close_turn()
+            draft.take_back()
             say("  ⎿  Interrupted · What should Luna do instead?", "red")
         except core.ModelError as e:
             ag.close_turn()
+            draft.take_back()
             say(f"  ⎿  Model error: {e}", "red")
         self.save()
 
@@ -662,7 +764,7 @@ class App:
                     yield Text("● I'm listening, go ahead", f"bold {ACCENT}")
                 else:
                     yield Text(f'○ Say "{wake}" · esc to leave', "dim")
-        with Keys(left.set), Redraw(Status(), console=console, refresh_per_second=8, transient=True):
+        with Keys(left.set, keep=False), Redraw(Status(), console=console, refresh_per_second=8, transient=True):
             while not left.is_set():
                 if talk.ears.error:
                     raise voice.VoiceError(talk.ears.error)
@@ -694,7 +796,7 @@ class App:
                   f"contain mistakes. Your answer will be read out loud, in {voice.NAMES[self.mouth.lang]}: short sentences, "
                   "no list, table or formatting. One to three sentences are enough, unless asked for a story, a recipe "
                   "or details.]")
-        with Keys(self.mouth.stop):
+        with Keys(self.mouth.stop, keep=False):
             self.mouth.wait()
         finished.set()
         watcher.join()
@@ -802,6 +904,29 @@ class App:
             else:
                 say("  ⎿  Web search is now ON: your searches are sent to DuckDuckGo. Conversations that contain files stay closed to the web."
                     if tools.web else "  ⎿  Web search is now off")
+        elif name in ("/browser", "/actions"):
+            what, rest = name[1:], line[len(name):].strip().lower()
+            on = rest == "on" if rest in ("on", "off") else not getattr(tools, what)
+            if on and what == "actions" and not tools.MAC:
+                return say("  ⎿  Actions only exist on a Mac for now.", "red")
+            if on and what == "browser" and not browser.installed():
+                return say("  ⎿  The browser is not installed yet. Close Luna, then run: luna --setup-browser", "red")
+            if on != getattr(tools, what):
+                setattr(tools, what, on)
+                ag.messages += [core.message("user", core.SWITCHED[what, on]), core.message("assistant", "Understood.")]
+                self.read_ahead()  # the list of tools has changed
+            if what == "browser" and not on:
+                browser.close()
+                tools.approved_sites.clear()
+            if what == "actions" and not on:
+                tools.allowed_actions.clear()
+            if on and what == "browser" and tools.private(ag.messages):
+                say("  ⎿  Browser on, but closed in this conversation: it contains files or command outputs. /clear opens a new one.", "red")
+            else:
+                say({("browser", True): "  ⎿  The browser is now ON: a separate window, without your accounts. Luna asks before typing or pressing a button.",
+                     ("browser", False): "  ⎿  The browser is now off",
+                     ("actions", True): "  ⎿  Actions are now ON: apps, volume, music, reminders, calendar. Luna asks first. macOS also asks, once per app.",
+                     ("actions", False): "  ⎿  Actions are now off"}[what, on])
         elif name == "/think":
             core.CONFIG["think"] = not core.CONFIG["think"]
             say(f"  ⎿  Thinking {'on' if core.CONFIG['think'] else 'off'}")
@@ -948,14 +1073,13 @@ class App:
     def loop(self, first=""):
         session = self.session()
         while True:
-            if first:
-                line, first = first, ""
+            if first or draft.queue:
+                line, first = first or draft.queue.pop(0), ""
                 say("> " + line, "")
             else:
                 try:
                     console.print(Rule(style="dim"))
-                    default = clean(self.typed.replace("\x7f", "").replace("\r", "\n")).strip("\n")
-                    self.typed = ""
+                    default, draft.text = draft.text.strip("\n"), ""
                     line = session.prompt([("class:prompt", "> ")], default=default).strip()
                 except KeyboardInterrupt:
                     if time.time() - self.last_interrupt < 2:
@@ -975,7 +1099,8 @@ class App:
                     if line[1:].strip():
                         self.shell(line[1:].strip())
                 else:
-                    self.turn(*attach(line))
+                    with typing():
+                        self.turn(*attach(line))
             except EOFError:
                 return
             except (OSError, ValueError, core.ModelError, core.http.client.HTTPException) as e:
@@ -1079,7 +1204,10 @@ def main():
     p.add_argument("--setup-voice", action="store_true", help="download the voice models (once)")
     p.add_argument("--setup-docs", nargs="*", metavar="LANGUAGE", help="index the offline programming documentation")
     p.add_argument("--update-docs", nargs="*", metavar="LANGUAGE", help="download the latest programming documentation")
+    p.add_argument("--setup-browser", action="store_true", help="download the separate browser (once)")
     p.add_argument("--web", action="store_true", help="turn web search on")
+    p.add_argument("--browser", action="store_true", help="turn the separate browser on")
+    p.add_argument("--actions", action="store_true", help="turn actions on this Mac on")
     p.add_argument("--mode", choices=["manual", "accept-edits", "plan", "auto"], default="manual",
                    help="what Luna may do without asking (default: manual)")
     args = p.parse_args()
@@ -1093,6 +1221,11 @@ def main():
         try:
             return library.setup(args.setup_docs or args.update_docs or (), update=args.update_docs is not None)
         except library.LibraryError as e:
+            sys.exit(f"luna: {e}")
+    if args.setup_browser:
+        try:
+            return browser.setup()
+        except browser.BrowserError as e:
             sys.exit(f"luna: {e}")
     if args.setup_voice:
         core.load_config()
@@ -1112,6 +1245,8 @@ def main():
     try:
         core.load_config()
         tools.web = tools.web or args.web
+        tools.browser = tools.browser or args.browser
+        tools.actions = tools.actions or args.actions and tools.MAC
         if interactive:
             with console.status("Starting Ollama…"):
                 core.start_server()

@@ -12,6 +12,8 @@ Every command, setting and limit. To begin, read the [user guide](guide.md) inst
 - [Creating files](#creating-files)
 - [Programming documentation](#programming-documentation)
 - [Web search](#web-search)
+- [Browser](#browser)
+- [Actions on the Mac](#actions-on-the-mac)
 - [Automatic checks](#automatic-checks)
 - [Limits of the protection](#limits-of-the-protection)
 
@@ -23,7 +25,8 @@ Every command, setting and limit. To begin, read the [user guide](guide.md) inst
 | `luna "question"` | opens a conversation with this first message |
 | `luna --continue` or `-c` | resumes the last conversation of this folder |
 | `luna --resume` or `-r` | picks a past conversation of this folder |
-| `luna --web` | same, with web search on |
+| `luna --web`, `--browser`, `--actions` | opens a conversation with web search, the browser or the actions on the Mac turned on |
+| `luna --setup-browser` | downloads the separate browser, once |
 | `luna -p "question"` | a single answer; edits and commands are refused, unless `--mode` is given |
 | `cat f.txt \| luna -p "Summarize"` | same, with standard input |
 
@@ -38,12 +41,15 @@ Every command, setting and limit. To begin, read the [user guide](guide.md) inst
 | `/memory` | see the notes |
 | `/undo` | undo Luna's last file edit of this session; repeat to go further back |
 | `/web` | turn web search on or off (`/web on` and `/web off` also work) |
+| `/browser` | give Luna a separate browser window, or take it back (`on`, `off`) |
+| `/actions` | let Luna act on this Mac, or not (`on`, `off`) |
 | `/verify` | automatic tests: `on`, `off`, or the command to use for this folder |
 | `/init` | create a `LUNA.md`, instructions for this folder |
 | `/exit` | quit |
 | `@file` | attach a file; you can also drag an image, a PDF, a CSV or an Excel file into the window |
 | `!command` | run a command yourself; its output joins the conversation |
-| Esc | interrupt |
+| typing while she works | your text is shown under the animation. Enter puts it in a queue, sent when she has finished. Ctrl+U erases the line |
+| Esc | interrupt; the queue returns to the input line, nothing is sent by itself |
 | Shift+Tab or `/mode` | switch mode (see below) |
 | `/add-dir folder` | let her work in another folder too |
 | Option+Enter or Shift+Enter | new line. On Linux: Alt+Enter. On Windows, where the terminal uses Alt+Enter for full screen: end the line with `\`, then Enter. Ctrl+J works everywhere |
@@ -153,13 +159,45 @@ We measured it on 20 precise questions (versions, options, recent features), wit
 
 ## Web search
 
-Off at start. Type `/web on` in a conversation, or run `luna --web`. To keep it on, add `"web": true` to `config.local.json`.
+Off at start. Type `/web` in a conversation, or run `luna --web`. To keep it on, add `"web": true` to `config.local.json`.
 
 - **What leaves your computer**: the words searched, sent to [DuckDuckGo](https://duckduckgo.com), and the addresses of the pages read, sent to their sites. Luna introduces herself to sites as "Luna".
 - **Your files stay closed to it**: as soon as a conversation contains a file, a folder, a calculation or a command output, the web is closed for that conversation. `/clear` starts a new one. Your saved notes, `LUNA.md` and the name of the working folder are still known to Luna: do not put anything confidential in them if you use the web.
 - **Pages are not trusted**: a page can contain false information, or text written to manipulate an assistant. Once a page is read, Luna asks before any edit, command or new note, whatever the mode.
 - **No local network**: only public internet addresses, on the usual ports. Your router, printer or connected devices cannot be reached.
 - **Limits**: some sites refuse programs, or need JavaScript or an account. PDF files on the web are not read. Search results come from DuckDuckGo, which may refuse too many searches in a short time.
+
+## Browser
+
+Off at start. Type `/browser` in a conversation, or run `luna --browser`. To keep it on, add `"browser": true` to `config.local.json`. For sites that need clicks, forms or JavaScript; to search or read, `/web` is faster.
+
+She can open an address, read the page, follow links, press buttons, fill in fields, choose in lists, tick boxes, go back, and look at the window as an image (slower).
+
+- **Separate window**: a Chromium that starts empty. None of your accounts, cookies or history; nothing is kept once it is closed. It is visible, so you can follow, and act in it yourself.
+- **What is asked**: typing, and pressing buttons. You can allow a site until the window is closed. Sending, ordering, publishing and deleting are still asked each time, with the content of the form. So is everything, links included, once a page with a password field was seen. Reading and following links are not asked.
+- **What she never does**: type a password, a payment card, a bank account or a one-time code; send a file; download. You can do the first ones yourself in the window.
+- **Your files stay closed to it**: same rule as for the [web search](#web-search).
+- **No local network**: all the traffic of the window goes through a filter in Luna, which only lets public addresses through, on the usual ports.
+- **Pages are not trusted**: only visible text is read. What is approved is checked again just before acting: if the page changed in the meantime, nothing is done.
+- **Limits**: buttons that send or order are recognized by the type of form and by words in English, French, Spanish, Portuguese, German and Italian. A dishonest site can give a button a misleading name. Some sites block automated browsers. Do not sign in to important accounts in this window. In `plan` mode she only reads; with `luna -p`, whatever needs a permission is refused.
+
+## Actions on the Mac
+
+Off at start, and on a Mac only. Type `/actions` in a conversation, or run `luna --actions`. To keep them on, add `"actions": true` to `config.local.json`.
+
+| Action | Permission |
+|---|---|
+| open an installed app | asked; can be allowed for the session |
+| set the volume, mute | asked; can be allowed for the session. Knowing the volume is not asked |
+| music: play, pause, next, previous; find a title, artist or album in the Music library | asked; can be allowed for the session. Knowing the current song is not asked. Spotify, if open: without the search |
+| add a reminder: title, date, notes, list | asked each time |
+| add a calendar event: title, date, length, place, notes, calendar | asked each time |
+| read the reminders that are not done | asked each time; closes the web and the browser for the conversation |
+
+- In `auto` mode, the actions that can be allowed for the session are not asked, unless a web page was read.
+- She cannot read the calendar, nor change or delete a reminder or an event.
+- Each action is a fixed script of Luna: what the model writes is only passed as text, never run.
+- macOS asks once per app whether the terminal may control it. To change your answer: System Settings > Privacy & Security > Automation.
 
 ## Automatic checks
 

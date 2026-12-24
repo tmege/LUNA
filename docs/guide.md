@@ -1,6 +1,6 @@
 # Luna user guide
 
-To install Luna: [README](../README.md#installation)
+To install Luna: [README](../README.md#quick-start)
 
 Luna is an assistant that works on your computer. Write (or talk) to her normally, in your language. You do not need to know anything about programming.
 
@@ -26,7 +26,8 @@ To show her a file, **drag it into the window**, or type `@` and choose it.
 
 | To… | Do… |
 |---|---|
-| interrupt her | Esc |
+| write your next message while she works | just type; Enter puts it in the queue, she reads it when she has finished |
+| interrupt her | Esc. Your waiting messages come back to the input line |
 | start a new line without sending | Option + Enter on a Mac, Alt + Enter on Linux |
 | change the subject | `/clear` |
 | go back to a past conversation | `/resume` |
@@ -106,17 +107,39 @@ It is off at start. Type `/web` to turn it on, and again to turn it off. The wor
 
 As soon as a conversation contains one of your files, the web is closed in it: nothing of your documents can leave. To search, open a new conversation with `/clear`.
 
-## 10. Her memory
+## 10. Let her use a browser
+
+Some sites need clicks or forms. Type `/browser`: Luna gets a window of her own, separate from your usual browser. Then ask, for example: "Open example.com and find the opening hours".
+
+- The window has **none of your accounts**, and forgets everything when it closes.
+- She asks before typing or pressing a button. Read what is shown, then choose.
+- She never types a password, a card number or a code. If a site asks for one, or wants to check that you are human, do it yourself in the window, then say "continue". Prefer your own browser for your bank and your accounts.
+- As with the web search, the browser is closed in a conversation that contains one of your files: `/clear`.
+
+If Luna says that the browser is not installed, quit, then type `luna --setup-browser`.
+
+## 11. Let her act on your Mac
+
+Type `/actions`, then ask normally:
+
+- "Remind me to buy bread on Saturday at 9"
+- "Add a dentist appointment on Monday at 3 pm, for 45 minutes"
+- "What do I have in my reminders?"
+- "Open Calendar", "Volume at 30", "Pause the music", "Play Nina Simone"
+
+She shows the exact date before adding anything. She cannot read your calendar, nor change or delete anything. The first time, macOS asks whether the Terminal may control the app: accept. This does not exist on Windows and Linux yet.
+
+## 12. Her memory
 
 Say "Remember that I prefer short answers". She will use it next time. `/memory` shows what she noted. Never put a password there.
 
-## 11. Go faster
+## 13. Go faster
 
 - Ask for short answers.
 - Keep the window open: starting is the slowest moment.
 - To chat or write, the light model writes about twice as fast: type `ollama pull qwen3.5:9b` in the Terminal (8 GB, only once), then `/model qwen3.5:9b` in Luna. It makes more mistakes: go back to `/model qwen3.8:27b` for accounts, taxes and code.
 
-## 12. If something goes wrong
+## 14. If something goes wrong
 
 | Problem | Solution |
 |---|---|
@@ -125,8 +148,10 @@ Say "Remember that I prefer short answers". She will use it next time. `/memory`
 | She is stuck or off topic | Esc, then say it differently. Otherwise `/clear` |
 | She refuses to read a file | Its name looks like a secret (password, key…): rename it if it holds none |
 | She is slow | Close heavy applications, and see "Go faster" |
-| The web search is closed | The conversation contains a file: `/clear` |
+| The web search or the browser is closed | The conversation contains a file: `/clear` |
+| "error 403" on a page | This site refuses programs. Try `/browser`, or another site |
+| "macOS refuses that the terminal controls this app" | System Settings > Privacy & Security > Automation: allow it for your Terminal |
 
-## 13. What stays private
+## 15. What stays private
 
-Your files and conversations stay on your computer. Only the web search, if you turn it on, sends the words you search. Conversations are saved, unencrypted, in the `memory` folder of Luna: protect your computer session with a password.
+Your files and conversations stay on your computer. Only the web search and the browser, if you turn them on, send something: the words you search, and what you let her type on a site. Conversations are saved, unencrypted, in the `memory` folder of Luna: protect your computer session with a password.

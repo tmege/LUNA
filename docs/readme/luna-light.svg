@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 190" role="img" aria-label="Luna, Local Universal Neural Assistant">
+<defs><mask id="m"><rect width="820" height="190" fill="#fff"/><circle cx="226" cy="74" r="47" fill="#000"/></mask>
+<linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#6d28d9"/></linearGradient></defs>
+<circle cx="200" cy="90" r="56" fill="url(#g)" mask="url(#m)"/>
+<circle cx="250" cy="52" r="3.5" fill="#a78bfa"/><circle cx="268" cy="92" r="2.5" fill="#a78bfa"/><circle cx="238" cy="104" r="2" fill="#a78bfa"/>
+<text x="300" y="112" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="96" font-weight="700" letter-spacing="-2" fill="#1f1633">Luna</text>
+<text x="304" y="150" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="21" fill="#5b5470">Local Universal Neural Assistant</text></svg>
